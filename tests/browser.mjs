@@ -60,6 +60,10 @@ try {
       if (width === 390 && offlineMode)
         await page.screenshot({ path: '.work/mobile.png', fullPage: true });
     }
+    assert.equal(await page.locator('.stagebtn').count(), 5);
+    const slider = await page.locator('#seek').boundingBox();
+    await page.mouse.click(slider.x + slider.width * 0.85, slider.y + slider.height * 0.5);
+    assert.equal(await read('#swings [aria-pressed=true]'), '第 3 次');
     await click('#graph button:nth-of-type(3)');
     assert.ok((await seekValue()) > 7);
     assert.match(await read('#advice'), /对照前挥/);
@@ -83,11 +87,52 @@ try {
     assert.equal(await page.getAttribute('#bones', 'aria-pressed'), 'false');
     await click('#trail');
     await click('#loop');
-    const [d] = await Promise.all([page.waitForEvent('download'), click('#export')]);
+    await click('#bones');
+    await click('#trail');
+    await page.locator('#swings button').first().click();
+    await page.locator('#advice .stagebtn').first().click();
+    await click('#compare');
+    assert.ok(await page.isVisible('#reference'));
+    await page.waitForTimeout(100);
+    if (offlineMode) await page.screenshot({ path: '.work/pairing.png', fullPage: true });
+    await click('#team');
+    assert.ok(await page.isVisible('#summary'));
+    await click('#language');
+    assert.match(await read('#heading'), /Forehand clear/);
+    for (const width of [320, 390, 810, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        'English overflow at ' + width,
+      );
+    }
+    await click('#language');
+    await click('#team');
+    await click('#compare');
+    for (const mode of ['serve', 'backhand', 'drop', 'smash', 'clear']) {
+      await click('[data-mode=' + mode + ']');
+      assert.equal(await page.locator('#swings button').count(), 3);
+    }
+    await click('#history');
+    await click('#record');
+    await page.locator('#sessions button').first().click();
+    assert.ok(await page.isVisible('#comparison'));
+    await click('#history');
+    await click('#sessions button:last-child');
+    await click('#sessions button:last-child');
+    await click('#records .close');
+    await click('#export');
+    const [picture] = await Promise.all([page.waitForEvent('download'), click('#png')]);
+    const png = await readFile(await picture.path());
+    assert.equal(png.readUInt32BE(16), 1080);
+    if (offlineMode) await picture.saveAs('.work/share-v2.png');
+    await click('#export');
+    const [d] = await Promise.all([page.waitForEvent('download'), click('#txt')]);
     const exported = await readFile(await d.path(), 'utf8');
     assert.ok(exported.includes('模拟示例') && exported.includes('第 3 次'));
     await click('#guide');
     await click('#help .close');
+    await click('#compare');
     await click('#import');
     await page.setInputFiles('#file', {
       name: 'bad.mp4',
@@ -101,6 +146,8 @@ try {
     await click('#start');
     assert.match(await read('#error'), /秒/);
     await page.fill('#from', '0');
+    await click('#fast');
+    await click('#detect');
     if (offlineMode) {
       await click('#start');
       await click('#stop');
@@ -116,6 +163,8 @@ try {
     );
     assert.match(await read('#advice'), /没有找到清晰/);
     assert.equal(await page.locator('#swings button').count(), 0);
+    assert.ok(await page.isDisabled('#compare'));
+    assert.ok(await page.isHidden('#reference'));
     await click('#mark');
     assert.match(await read('#toast'), /不清楚/);
     await click('#settings');
@@ -125,8 +174,11 @@ try {
     assert.match(await read('#info'), /左手持拍 · 镜像/);
     await click('#reset');
     assert.equal(await page.locator('#swings button').count(), 3);
+    assert.ok(await page.isEnabled('#compare'));
     if (process.env.CHECK_VIDEO) {
       await click('#import');
+      if (await page.isChecked('#fast')) await click('#fast');
+      if (!(await page.isChecked('#detect'))) await click('#detect');
       await page.setInputFiles('#file', process.env.CHECK_VIDEO);
       await click('#start');
       await page.waitForSelector('#busy[hidden]', { state: 'attached', timeout: 125000 });
@@ -144,6 +196,33 @@ try {
       await click('#mark');
       assert.equal(await page.locator('#swings button').count(), n);
       await click('#reset');
+    }
+    if (process.env.MATCH) {
+      await click('#import');
+      await page.setInputFiles('#file', process.env.MATCH);
+      if (await page.isChecked('#fast')) await click('#fast');
+      if (!(await page.isChecked('#detect'))) await click('#detect');
+      await page.waitForSelector('#picked:not([hidden])');
+      await page.fill('#from', '5.5');
+      await page.fill('#to', '9.9');
+      await click('#crop');
+      const bb = await page.locator('#region').boundingBox();
+      const move = (x, y) => page.mouse.move(bb.x + bb.width * x, bb.y + bb.height * y);
+      await move(0.18, 0.393);
+      await page.mouse.down();
+      await move(0.63, 0.98);
+      await page.mouse.up();
+      await click('#crop');
+      await click('#start');
+      await page.waitForSelector('#busy[hidden]', { state: 'attached', timeout: 120000 });
+      console.log('Match', await read('#impact'), await read('#total'));
+      assert.ok(await page.isVisible('#locate'));
+      await click('#locate');
+      assert.ok(Math.abs((await seekValue()) - 7.15) < 0.11);
+      await click('#confirm');
+      assert.match(await read('#locate'), /手动确认/);
+      await click('#confirm');
+      assert.doesNotMatch(await read('#locate'), /手动确认/);
     }
     for (const [method, url] of requests) {
       assert.equal(method, 'GET');

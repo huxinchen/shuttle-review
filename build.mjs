@@ -30,7 +30,14 @@ const bundle = async (file, define = {}) =>
     })
   ).outputFiles[0].text;
 const worker = await bundle('pose-worker.js');
-const notices = ['LICENSE', 'THIRD_PARTY.md', 'licenses/Apache-2.0.txt'].map(text).join('\n\n');
+const notices = [
+  'LICENSE',
+  'THIRD_PARTY.md',
+  'licenses/Apache-2.0.txt',
+  'node_modules/mediabunny/LICENSE',
+]
+  .map(text)
+  .join('\n\n');
 const app = await bundle('app.js', {
   __WORKER__: JSON.stringify(worker),
   __NOTICES__: JSON.stringify(notices),
@@ -42,7 +49,7 @@ const html = (offline) =>
     .replace('%%CONNECT%%', offline ? '' : "'self'")
     .replace('%%ICON%%', encodeURIComponent(logo))
     .replace('%%LOGO%%', logo)
-    .replace('%%CSS%%', () => text('src/style.css'))
+    .replace('%%CSS%%', () => text('src/style.css') + '\n' + text('src/v2.css'))
     .replace('%%ASSETS%%', () =>
       offline
         ? Object.entries(compressed)

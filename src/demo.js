@@ -15,7 +15,7 @@ const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 // supporting arm / forearm, gaze, shoulder spread, back heel lift
 const keys = [
   [0, 0, 13, 8, 56, -37, -58, 52, -26, 0, 30, 0],
-  [0.38, -9, 16, 4, 88, -12, -63, 33, -40, -7, 30, 0],
+  [0.38, -9, 16, 4, 88, 65, 61, 33, -40, -7, 30, 0],
   [0.78, -34, 22, -5, 158, 248, 262, 2, -41, -16, 24, 0],
   [1.1, -36, 16, -9, 182, 266, 230, -33, -60, -20, 22, 0],
   [1.26, -23, 11, -6, 201, 254, 179, -32, -52, -22, 23, 0],
@@ -29,7 +29,7 @@ const keys = [
   [2.61, 9, 16, 7, 411, 335, 316, 62, -12, 0, 29, 2],
   [3, 0, 13, 8, 416, 323, 302, 52, -26, 0, 30, 0],
 ];
-export function pose(t) {
+export function pose(t, mode = 'clear', reference = false) {
   const rep = Math.min(2, Math.floor(t / 3)),
     u = t % 3;
   const i = Math.max(
@@ -42,14 +42,50 @@ export function pose(t) {
   const row = a.map((x, j) => x + (b[j] - x) * k);
   let [, dx, bend, lean, upper, lower, shaft, free, fore, gaze, spread, lift] = row;
   const prep = Math.max(0, Math.min(1, (u - 0.35) / 0.45, (1.59 - u) / 0.27));
-  if (rep === 0) {
+  if (rep === 0 && !reference && mode !== 'serve' && mode !== 'backhand') {
     free += prep * 57;
     fore += prep * 40;
   }
-  if (rep === 2) {
+  if (rep === 2 && !reference && mode !== 'serve') {
     const v = Math.max(0, 1 - Math.abs(u - 1.53) / 0.25);
     upper -= v * 32;
     lower += v * 12;
+  }
+  const striking = Math.exp(-(((u - 1.65) / 0.25) ** 2));
+  if (mode === 'smash') {
+    shaft += 18 * striking;
+    lean += 6 * striking;
+    lower += 12 * striking;
+  }
+  if (mode === 'drop') {
+    shaft += 10 * striking;
+    lower -= 8 * striking;
+    lean -= 4 * striking;
+  }
+  if (mode === 'backhand') {
+    const wind = Math.min(1, Math.max(0, (u - 0.32) / 0.45), Math.max(0, (1.52 - u) / 0.26));
+    upper -= wind * 90;
+    lower -= wind * 65;
+    shaft -= wind * 97;
+    free = 73 + 20 * wind;
+    fore = 69 + 47 * wind;
+    spread -= wind * 17;
+  }
+  if (mode === 'serve') {
+    const hold = Math.min(1, Math.max(0, u / 0.55), Math.max(0, (2.9 - u) / 0.6));
+    const bring = Math.exp(-(((u - 1.28) / 0.2) ** 2));
+    const send = Math.exp(-(((u - 1.72) / 0.25) ** 2));
+    dx = 0;
+    bend = 5;
+    lean = 6;
+    spread = 23;
+    lift = 0;
+    gaze = 7;
+    upper = 52 + hold * 7 + 12 * bring - 13 * send;
+    lower = -37 + hold * 49 + 28 * bring - 32 * send;
+    shaft = -58 + 79 * hold + 22 * bring - 25 * send;
+    free = 52 + hold * 17;
+    fore = -26 + hold * 27 + 50 * send;
   }
   const pelvis = [495 + dx, 352 + bend],
     neck = bone(pelvis, 98, -90 + lean);
@@ -91,13 +127,13 @@ export function pose(t) {
   ];
   return { pts, shaft, lean, gaze, neck, pelvis, lift };
 }
-export function demoData() {
+export function demoData(mode = 'clear') {
   return Array.from({ length: DURATION * 15 }, (_, i) => {
     const t = i / 15;
     return {
       t,
       people: [
-        pose(t).pts.map(([x, y]) => [
+        pose(t, mode).pts.map(([x, y]) => [
           (leftMargin + x * zoom) / WIDTH,
           (topMargin + y * zoom) / HEIGHT,
           1,
@@ -218,12 +254,12 @@ function drawCourt() {
   for (let i = 0; i < 53000; i++) rect(rand() * 1000, rand() * 570, 1, 1, '#d6fdfa0a');
 }
 
-export function drawDemo(c, t) {
+export function drawDemo(c, t, mode = 'clear', reference = false) {
   if (!court) drawCourt();
   c.drawImage(court, 0, 0, WIDTH, HEIGHT);
   c.translate(leftMargin, topMargin);
   c.scale(zoom, zoom);
-  const { pts: p, shaft, gaze, neck: n, pelvis: v, lift } = pose(t);
+  const { pts: p, shaft, gaze, neck: n, pelvis: v, lift } = pose(t, mode, reference);
   const skin = '#ce7546',
     edge = '#884329',
     sun = '#f6ae65',

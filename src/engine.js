@@ -1,3 +1,5 @@
+import { decoder, decode, audioEvidence } from './decode.js';
+import { gray, makeDetector, track } from './shuttle.js';
 // All inference assets come from the page itself or its static asset directory.
 export const FPS = 15;
 const TIMEOUT = 45000;
@@ -46,7 +48,7 @@ async function unpack(name, signal) {
   return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
-export async function extract(video, start, end, signal, progress) {
+export async function extract(video, start, end, signal, progress, options = {}) {
   const check = () => {
     if (signal.aborted) throw cancelled();
   };
@@ -58,7 +60,7 @@ export async function extract(video, start, end, signal, progress) {
   )
     throw new Error('当前浏览器缺少本机推理组件，请使用新版 Chrome 或 Edge。');
   const url = URL.createObjectURL(new Blob([__WORKER__], { type: 'text/javascript' }));
-  let worker;
+  let worker, dec;
   try {
     worker = new Worker(url);
     const request = (message, transfer) =>
@@ -93,30 +95,87 @@ export async function extract(video, start, end, signal, progress) {
       throw new Error('载入模型失败。请检查网络，或解压离线包后打开里面的 HTML。');
     }
     await request({ assets }, assets);
-    const frames = [];
-    const ratio = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
+
+    const { file, crop = { x: 0, y: 0, w: 1, h: 1 }, flight = false, fast = false } = options;
+    const frames = [],
+      w = video.videoWidth,
+      h = video.videoHeight;
+    const ratio = Math.min(1, (flight ? 960 : 768) / Math.max(w, h));
+    const dw = Math.max(2, Math.round(w * ratio)),
+      dh = Math.max(2, Math.round(h * ratio));
+    const full = document.createElement('canvas');
+    full.width = dw;
+    full.height = dh;
+    const read = full.getContext('2d', { alpha: false, willReadFrequently: true });
+    const detector = flight ? makeDetector(dw, dh) : null;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(video.videoWidth * ratio);
-    canvas.height = Math.round(video.videoHeight * ratio);
+    const poseScale = Math.min(1, (fast ? 512 : 768) / Math.max(w * crop.w, h * crop.h));
+    canvas.width = Math.max(2, Math.round(w * crop.w * poseScale));
+    canvas.height = Math.max(2, Math.round(h * crop.h * poseScale));
     const ctx = canvas.getContext('2d', { alpha: false });
-    const n = Math.max(1, Math.ceil((end - start) * FPS - 1e-6));
-    for (let i = 0; i < n; i++) {
+    const fps = fast ? 10 : FPS,
+      rate = flight ? 30 : fps,
+      stride = rate / fps;
+    const n = Math.max(1, Math.ceil((end - start) * rate - 1e-6));
+    const times = Array.from({ length: n }, (_, i) => start + i / rate);
+    dec = await decoder(file, dw, dh);
+    check();
+    let processed = 0,
+      actualPrev = -Infinity,
+      usingFast = false;
+    const stamps = [];
+    for await (const sample of decode(dec, video, times, signal, waitFor)) {
       check();
-      const t = start + i / FPS;
-      if (Math.abs(t - video.currentTime) > 0.0001 || video.readyState < 2 || video.seeking) {
-        const ready = waitFor(video, 'seeked', signal);
-        video.currentTime = t;
-        await ready;
+      const { t, actual } = sample;
+      usingFast ||= sample.fast;
+      if (actual > actualPrev + 1e-5) {
+        stamps.push(Math.max(start, actual));
+        if (detector) {
+          read.drawImage(sample.image, 0, 0, dw, dh);
+          detector.push(Math.max(start, actual), gray(read.getImageData(0, 0, dw, dh).data));
+        }
+        actualPrev = actual;
       }
-      check();
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const image = await createImageBitmap(canvas);
-      const f = await request({ image, t }, [image]);
-      frames.push(f);
-      progress((i + 1) / n, '正在识别动作 · ' + (i + 1) + ' / ' + n + ' 帧');
+      if (processed % stride === 0) {
+        const iw = sample.fast ? dw : w,
+          ih = sample.fast ? dh : h;
+        ctx.drawImage(
+          sample.image,
+          crop.x * iw,
+          crop.y * ih,
+          crop.w * iw,
+          crop.h * ih,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        );
+        const image = await createImageBitmap(canvas);
+        const f = await request({ image, t }, [image]);
+        f.people = f.people.map((points) =>
+          points.map(([x, y, v]) => [
+            x * crop.w + crop.x,
+            y * crop.h + crop.y,
+            x < 0 || x > 1 || y < 0 || y > 1 ? 0 : v,
+          ]),
+        );
+        frames.push(f);
+      }
+      processed++;
+      if (processed % stride === 1 || stride === 1)
+        progress(
+          (processed / n) * 0.97,
+          '正在识别动作 · ' + frames.length + ' / ' + Math.ceil(n / stride) + ' 帧',
+        );
     }
-    return frames;
+    check();
+    const tracks = detector ? track(detector.rows, w / h) : [];
+    progress(0.98, '正在对齐关键帧');
+    const sounds = flight ? await audioEvidence(dec, start, end, signal) : [];
+    check();
+    return { frames, tracks, sounds, fps, stamps, usingFast };
   } finally {
+    dec?.input.dispose();
     worker?.terminate();
     URL.revokeObjectURL(url);
   }

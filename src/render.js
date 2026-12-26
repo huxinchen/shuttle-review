@@ -1,3 +1,5 @@
+import { flightLayer } from './session.js';
+export { textReport as report } from './session.js';
 import { drawDemo } from './demo.js';
 import { visible, nearest, clamp, clock } from './analysis.js';
 
@@ -16,7 +18,7 @@ const connections = [
   [14, 16],
 ];
 const lime = '#c2ff58';
-export function paint(canvas, state, showBones, trail) {
+export function paint(canvas, state, showBones, trail, film = null) {
   const {
     t,
     demo,
@@ -25,19 +27,41 @@ export function paint(canvas, state, showBones, trail) {
     review: { frames, left },
   } = state;
   const c = canvas.getContext('2d');
-  const bw = canvas.clientWidth,
-    bh = canvas.clientHeight;
+  const bw = canvas.clientWidth || canvas.width,
+    bh = canvas.clientHeight || canvas.height;
   if (!bw || !bh) return;
-  const factor = Math.min(2, window.devicePixelRatio || 1.25);
+  const factor = film ? Math.min(2, window.devicePixelRatio || 1.25) : 1;
   const cw = Math.round(bw * factor),
     ch = Math.round(bh * factor);
   if (canvas.width !== cw || canvas.height !== ch) {
     canvas.width = cw;
     canvas.height = ch;
   }
-  const scale = Math.min(cw / w, ch / h),
-    x = (cw - w * scale) / 2,
-    y = (ch - h * scale) / 2;
+  // Keep video and joint projection in the same viewport when comparing a selected player.
+  const zoom = film && state.split;
+  const box = zoom && state.crop ? state.crop : { x: 0, y: 0, w: 1, h: 1 };
+  const scale =
+    zoom && demo ? Math.max(cw / w, ch / h) : Math.min(cw / (w * box.w), ch / (h * box.h));
+  const x = cw / 2 - (box.x + box.w / 2) * w * scale,
+    y = ch / 2 - (box.y + box.h / 2) * h * scale;
+  if (film && !demo) {
+    const css =
+      zoom && state.crop
+        ? 'inset:auto;object-fit:fill;left:' +
+          x / factor +
+          'px;top:' +
+          y / factor +
+          'px;width:' +
+          (w * scale) / factor +
+          'px;height:' +
+          (h * scale) / factor +
+          'px'
+        : '';
+    if (film.dataset.viewport !== css) {
+      film.style.cssText = css;
+      film.dataset.viewport = css;
+    }
+  }
   c.resetTransform();
   c.clearRect(0, 0, cw, ch);
   c.save();
@@ -45,13 +69,14 @@ export function paint(canvas, state, showBones, trail) {
   c.scale(scale, scale);
   if (demo) {
     c.save();
-    drawDemo(c, t);
+    drawDemo(c, t, state.mode);
     c.restore();
   }
+  if (state.showFlight) flightLayer(c, state);
   const unit = (Math.max(0.72, Math.min(1.6, 650 / bw)) / scale) * factor;
   const idx = nearest(frames, t),
     f = frames[idx];
-  if (!f?.p || Math.abs(f.t - t) > 0.077) {
+  if (!f?.p || Math.abs(f.t - t) > 1.12 / (state.fps || 15)) {
     c.restore();
     return;
   }
@@ -167,11 +192,18 @@ export function graph(el, state, change, seek) {
     '<path id="needle" stroke="#1a4544" stroke-width="1.2" d="M0,0V' +
     height +
     '"/></svg>';
+  if (state.en) el.querySelector('svg').setAttribute('aria-label', 'Wrist height over time');
   swings.forEach((s, i) => {
     const b = document.createElement('button');
     b.textContent = String(i + 1);
-    b.title = (s.manual ? '手动标记' : '腕高点') + ' ' + clock(s.at);
-    b.setAttribute('aria-label', '第 ' + (i + 1) + ' 次 ' + b.title);
+    b.title =
+      (state.en ? (s.manual ? 'Manual' : 'Motion cue') : s.manual ? '手动标记' : '动作候选') +
+      ' ' +
+      clock(s.at);
+    b.setAttribute(
+      'aria-label',
+      (state.en ? 'Mark ' + (i + 1) + ' ' : '第 ' + (i + 1) + ' 次 ') + b.title,
+    );
     b.setAttribute('aria-pressed', String(i === selected));
     b.style.left = x(s.at) + 'px';
     b.style.top = y(s.height) + 'px';
@@ -190,67 +222,4 @@ export function graph(el, state, change, seek) {
           (end - start),
     );
   return (t) => el.querySelector('#needle')?.setAttribute('transform', 'translate(' + x(t) + ' 0)');
-}
-
-export function report(state) {
-  const {
-    demo,
-    hand,
-    mirror,
-    start,
-    end,
-    review: { swings, frames, good, coverage, hint },
-  } = state;
-  const out = [
-    '羽迹 · 正手高远球复盘' + (demo ? '（模拟示例）' : ''),
-    '',
-    (hand === 'left' ? '左手' : '右手') +
-      '持拍 · ' +
-      (mirror ? '已镜像' : '未镜像') +
-      ' · ' +
-      clock(start) +
-      ' – ' +
-      clock(end),
-    '可测帧 ' +
-      good +
-      ' / ' +
-      frames.length +
-      '（' +
-      Math.round(100 * coverage) +
-      '%） · 标记 ' +
-      swings.length +
-      ' 次',
-    '腕高以双肩中点为零，用躯干长度归一化。角度为二维投影。',
-    '',
-  ];
-  if (!swings.length) out.push(hint);
-  swings.forEach((s, i) => {
-    out.push(
-      '第 ' +
-        (i + 1) +
-        ' 次 · ' +
-        (s.manual ? '手动标记' : '腕高候选') +
-        ' ' +
-        clock(s.at) +
-        ' · 腕高 ' +
-        s.height.toFixed(2) +
-        ' 倍躯干 · 肘角 ' +
-        Math.round(s.angle) +
-        '°',
-    );
-    for (const a of s.advice)
-      out.push(
-        '  ' + a.name + '  ' + (a.at == null ? '' : clock(a.at) + '  ') + a.title,
-        '  ' + a.detail,
-        '  ' + a.drill,
-      );
-    out.push('');
-  });
-  out.push(
-    '仅供动作回看。手腕高点不等同触球时刻。未检测球速、球路、握拍和拍面，不提供技术评级。',
-    '教学参考 · BWF Shuttle Time 正手高远球',
-    'https://www.badminton.org.au/wp-content/uploads/2022/11/1.-BWF-ST-Teachers-Manual_Inclusivity_ENGLISH.pdf#page=74',
-    'https://github.com/huxinchen/shuttle-review',
-  );
-  return out.join('\r\n');
 }

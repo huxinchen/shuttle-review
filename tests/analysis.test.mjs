@@ -22,9 +22,9 @@ test('three independent rises give distinct feedback, timestamps and evidence', 
   assert.deepEqual(
     r.swings.map((s) => s.advice.map((a) => a.kind)),
     [
-      ['focus', 'seen', 'seen'],
-      ['seen', 'seen', 'seen'],
-      ['seen', 'focus', 'seen'],
+      ['focus', 'seen', 'seen', 'seen', 'seen'],
+      ['seen', 'seen', 'seen', 'seen', 'seen'],
+      ['seen', 'seen', 'focus', 'seen', 'seen'],
     ],
   );
   for (const s of r.swings)
@@ -72,11 +72,11 @@ test('a strong rise can survive occlusion, without fabricated follow-through', (
   const short = demoData().slice(0, 24);
   const r = review(short);
   assert.equal(r.swings.length, 1);
-  assert.equal(r.swings[0].advice[2].kind, 'gap');
+  assert.equal(r.swings[0].advice[4].kind, 'gap');
   const gap = demoData().slice(0, 44);
   for (const f of gap.slice(24, 30)) f.people = [];
   const d = review(gap);
-  assert.equal(d.swings[0].advice[2].at, null);
+  assert.equal(d.swings[0].advice[4].at, null);
   assert.notEqual(d.frames[23].run, d.frames[30].run);
 });
 test('obscured free arm and sparse evidence get a retake instead of a personal judgment', () => {
@@ -84,7 +84,7 @@ test('obscured free arm and sparse evidence get a retake instead of a personal j
   frames.forEach((f) => (f.people[0][9][2] = 0.2));
   const r = review(frames);
   assert.ok(r.swings.every((s) => s.advice[0].kind === 'gap'));
-  assert.equal(describe(r.frames, 0, true).advice[0].at, null);
+  assert.equal(describe(r.frames, 0, true).bookmark, true);
 });
 test('a missing body, a jump and an interrupted clock do not bridge measurements', () => {
   const f = demoData().slice(0, 9);

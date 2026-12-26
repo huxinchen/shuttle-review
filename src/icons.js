@@ -1,4 +1,6 @@
 const paths = {
+  split: 'M3 4h18v16H3zM12 4v16M6 12h3m6 0h3',
+  history: 'M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l4 2',
   play: 'M6 4L19 12 6 20Z',
   pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
   prev: 'M19 5v14L8 12zM5 5v14',

@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src %%CONNECT%% blob:; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>羽迹 · 羽毛球挥拍分析</title>
-  <meta name="description" content="导入单人正手高远球视频，在设备上检测挥拍、查看慢放和练习建议。支持左右手与镜像，无需上传。">
+  <meta name="description" content="导入羽毛球练习视频，在设备上检测挥拍、查看慢放和练习建议。支持左右手与镜像，无需上传。">
   <link rel="icon" href="data:image/svg+xml,%%ICON%%">
   <style>%%CSS%%</style>
 </head>
@@ -15,6 +15,7 @@
     <div class="brand"><span class="logo">%%LOGO%%</span>羽迹<span class="brandline">羽毛球挥拍分析</span></div>
     <div class="tools">
       <span class="privacy"><i data-i="shield"></i>视频仅在本机处理</span>
+      <button class="link locale" id="language">EN</button>
       <button class="link" id="guide"><i data-i="book"></i>使用指南</button>
       <a class="link" href="https://github.com/huxinchen/shuttle-review" target="_blank" rel="noopener noreferrer" aria-label="GitHub 源码"><i data-i="git"></i><span>GitHub</span></a>
     </div>
@@ -22,18 +23,26 @@
   <main class="wrap">
     <section class="heading">
       <div class="identity">
-        <div class="headrow"><h1>正手高远球复盘</h1><span class="badge" id="type">模拟示例</span></div>
+        <div class="headrow"><h1 id="heading">正手高远球复盘</h1><span class="badge" id="type">模拟示例</span></div>
         <div class="sub" id="info"></div>
       </div>
       <div class="actions">
+        <button class="btn" id="history"><i data-i="history"></i>训练记录</button>
         <button class="btn" id="export"><i data-i="export"></i>导出报告</button>
         <button class="btn primary" id="import"><i data-i="upload"></i>导入视频</button>
       </div>
     </section>
+    <div class="workbar">
+      <div id="profiles"></div>
+      <div class="views">
+        <button id="compare" aria-pressed="false"><i data-i="split"></i>同步对照</button>
+        <button id="team" aria-pressed="false"><i data-i="bolt"></i>本组总结</button>
+      </div>
+    </div>
     <div class="layout">
       <section class="leftcol">
         <div id="player">
-          <div class="screen" id="screen">
+          <div id="films"><div class="screen" id="screen">
             <video id="video" hidden playsinline muted preload="auto"></video>
             <canvas id="stage" width="1600" height="912" aria-label="动作回放与姿态叠加"></canvas>
             <div class="overlay">
@@ -41,11 +50,16 @@
               <div class="pills">
                 <button id="bones" aria-pressed="true"><i data-i="pose"></i>骨架</button>
                 <button id="trail" aria-pressed="true"><i data-i="trail"></i>轨迹</button>
+                <button id="flight" aria-pressed="true" hidden>球路</button>
               </div>
             </div>
             <button class="hit" id="hit" aria-label="播放或暂停"></button>
             <div id="flash" hidden></div>
           </div>
+          <div id="modelView" hidden>
+            <canvas id="reference" width="1000" height="570"></canvas>
+            <span id="refTitle"></span>
+          </div></div>
           <div class="controls">
             <input id="seek" type="range" aria-label="播放进度" min="0" max="9" step="0.001" value="0">
             <div class="under">
@@ -61,6 +75,11 @@
               <button class="icon" id="full" aria-label="全屏" title="全屏"><i data-i="full"></i></button>
             </div>
           </div>
+        </div>
+        <div class="card impact" id="impact" hidden>
+          <div class="bar"><strong id="impactLabel"></strong><button id="locate" class="textbtn"></button></div>
+          <div class="bar bottom"><span id="impactHint"></span><button id="confirm" class="textbtn"></button></div>
+          <div id="flightList" aria-label="Flight segments"></div>
         </div>
         <div class="card tracebox">
           <div class="bar"><h2><i data-i="wave"></i>持拍手腕高度</h2><span class="tracehelp">点击曲线定位画面</span>
@@ -78,6 +97,7 @@
           <button id="right" aria-label="下一次挥拍"><i data-i="right"></i></button>
         </div>
         <div id="advice"></div>
+        <div class="summary" id="summary" hidden></div>
         <div class="spacer"></div>
         <div class="asidefoot">
           <button id="peak" class="textbtn"><i data-i="locate"></i>回到腕高点</button>
@@ -85,11 +105,12 @@
         </div>
       </aside>
     </div>
+    <div class="card" id="comparison" hidden></div>
     <section class="notes">
       <div><i data-i="info"></i><span id="notes"></span></div>
       <div class="manage"><button id="settings" hidden>调整持拍手</button><button id="reset" hidden>清空并返回示例</button></div>
     </section>
-    <footer><span>羽迹 <b>/</b> SHUTTLE REVIEW　v1.0.0</span><a href="https://github.com/huxinchen/shuttle-review/releases/latest" target="_blank" rel="noopener noreferrer">下载离线版 <i data-i="export"></i></a></footer>
+    <footer><span>羽迹 <b>/</b> SHUTTLE REVIEW　v2.0.0</span><a href="https://github.com/huxinchen/shuttle-review/releases/latest" target="_blank" rel="noopener noreferrer">下载离线版 <i data-i="export"></i></a></footer>
   </main>
   <input hidden type="file" id="file" accept="video/*,.mp4,.webm,.mov,.m4v">
   <dialog id="upload">
@@ -97,16 +118,23 @@
     <div id="form">
       <button id="drop"><i data-i="upload"></i><strong>选择本机视频</strong><span>或拖入文件 · 推荐 MP4（H.264）</span></button>
       <div id="picked" hidden>
-        <video id="preview" playsinline muted controls preload="auto"></video>
+        <div class="croparea"><video id="preview" playsinline muted controls preload="auto"></video>
+        <canvas id="region" hidden></canvas></div>
+        <div class="cropbuttons"><button id="crop" class="textbtn" aria-pressed="false">框选球员</button><span id="cropHint"></span><button id="uncrop" class="textbtn" hidden>恢复全画面</button></div>
         <div class="bar"><span id="filename"></span><button class="textbtn" id="again">换视频</button></div>
         <div class="range"><label>开始（秒）<input type="number" step="0.01" min="0" id="from"></label>
           <label>结束（秒）<input type="number" step="0.01" min="0" id="to"></label></div>
       </div>
+      <label class="modeLabel">练习动作<select id="action"></select></label>
       <div id="choices"><div class="bar"><strong>持拍手</strong>
         <div class="hands"><button data-hand="right" aria-pressed="true">右手</button><button data-hand="left" aria-pressed="false">左手</button></div></div>
         <label class="mirror"><input type="checkbox" id="mirror">视频已左右镜像（例如镜像自拍）</label>
       </div>
-      <div class="hint" id="tip">请固定机位，单人全身入镜，举拍时手腕不要出画。建议录 3 次正手高远球，前后各留 1 秒。单文件上限 300 MB，每次可选 1–90 秒。</div>
+      <div id="options">
+      <label class="mirror"><input type="checkbox" id="detect" checked>分析球路与击球声（实验功能）</label>
+      <label class="mirror"><input type="checkbox" id="fast">快速模式 · 姿态每秒采样 10 帧</label>
+      </div>
+      <div class="hint" id="tip">固定机位，手腕与双脚完整入镜。多人画面请框选一位球员的活动区域。单文件最多 300 MB，每次可选 1–90 秒。</div>
       <div id="error" role="alert" hidden></div>
       <button class="btn primary wide" id="start" disabled>开始本机分析</button>
     </div>
@@ -118,17 +146,20 @@
   <dialog id="help">
     <div class="bar"><h2>使用指南</h2><button class="icon close" aria-label="关闭"><i data-i="close"></i></button></div>
     <article>
-      <h3>拍一段单人高远球</h3>
-      <p>用固定机位从侧前方平视拍摄，让身体占画面高度一半以上。头顶给球拍留出空间，双脚、肩、肘、腕都要清楚。建议录 3 次完整动作，中间短暂停顿。全场比赛和多人画面容易误识别。</p>
-      <h3>核对持拍手和骨架</h3>
-      <p>选择自己实际持拍的手。如果视频像镜子一样左右翻转，请勾选镜像。亮绿色标出持拍臂，白色标出其他部位。若跟错手，可在复盘下方调整。每秒采样 15 帧，断线表示该段没有可靠测量。</p>
-      <h3>看一次，练一次</h3>
-      <p>切换挥拍或点曲线，点击准备、前挥、还原可回到对应画面。空格播放，左右键逐采样帧查看。可在暂停时标记或撤销手动标记。先选一个练习，同机位复拍后再比较。</p>
-      <p>腕高以双肩中点为零，单位是本帧肩中点到髋中点的距离。肘角为视频平面夹角。腕高点只是回看线索，可能漏检或误检。无法据此确认真实触球、球速、握拍、拍面、发力或技术等级。示例用自制动画和模拟关节数据。</p>
-      <h3>本机处理与导出</h3>
-      <p>使用新版 Chrome 或 Edge 并允许图形加速。只在本机分析，不上传视频。在线版按需加载站点模型。替换、清空或刷新会丢失本次复盘，可先导出文本报告。外部链接需要联网。</p>
+      <div id="instructions"></div>
       <p><a href="https://www.badminton.org.au/wp-content/uploads/2022/11/1.-BWF-ST-Teachers-Manual_Inclusivity_ENGLISH.pdf#page=74" rel="noopener noreferrer" target="_blank">BWF Shuttle Time 教师手册 ↗</a>　<button id="licenses" class="textbtn">下载组件许可</button></p>
     </article>
+  </dialog>
+  <dialog id="records">
+    <div class="bar"><h2>训练记录</h2><button class="icon close" aria-label="关闭"><i data-i="close"></i></button></div>
+    <p id="storageNote" class="hint"></p><button class="btn primary wide" id="record">保存本组数据</button>
+    <div id="sessions"></div>
+  </dialog>
+  <dialog id="outputs">
+    <div class="bar"><h2>导出报告</h2><button class="icon close" aria-label="关闭"><i data-i="close"></i></button></div>
+    <p id="outputNote" class="hint"></p>
+    <button class="btn primary wide" id="png">分享图片 · PNG</button>
+    <button class="btn wide" id="txt">完整报告 · TXT</button>
   </dialog>
   <div id="toast" hidden role="status"></div>
   %%ASSETS%%

@@ -3,7 +3,16 @@ import { demoData, DURATION, WIDTH, HEIGHT } from './demo.js';
 import { extract, waitFor, FPS } from './engine.js';
 import { paint, graph, report } from './render.js';
 import { icon } from './icons.js';
+import { region } from './selection.js';
+import { translate, reason } from './locale.js';
+import { modes, nameOf } from './coach.js';
+import { drawPanel } from './panel.js';
+import { locate } from './shuttle.js';
+import { reference, comparison, historyUI, imageReport } from './session.js';
 
+let en = false,
+  pendingFile;
+const L = (a, b) => (en ? b : a);
 const $ = (id) => document.getElementById(id);
 const ui = (id, fn) => $(id).addEventListener('click', fn);
 const pressed = (id) => $(id).getAttribute('aria-pressed') === 'true';
@@ -49,22 +58,35 @@ function renderFrame() {
     end,
     selected,
   } = state;
-  paint($('stage'), state, pressed('bones'), pressed('trail'));
+  state.showFlight = pressed('flight');
+  if (pressed('compare')) reference($('reference'), state);
+  state.split = pressed('compare');
+  paint($('stage'), state, pressed('bones'), pressed('trail'), v);
   $('seek').value = t;
   $('seek').style.setProperty('--pos', ((t - start) / (end - start)) * 100 + '%');
   $('time').innerHTML = clock(t) + ' <span>/ ' + clock(end) + '</span>';
   const f = frames[nearest(frames, t)];
-  const valid = f && !f.issue && Math.abs(f.t - t) <= 0.077;
+  const valid = f && !f.issue && Math.abs(f.t - t) <= 1.12 / state.fps;
   $('readout').textContent = valid
-    ? '腕高 ' + f.h.toFixed(2) + ' 倍躯干　肘角 ' + Math.round(f.elbow) + '°'
+    ? L('腕高 ', 'Wrist ') +
+      f.h.toFixed(2) +
+      L(' 倍躯干　肘角 ', '× · Elbow ') +
+      Math.round(f.elbow) +
+      '°'
     : f?.issue === 'many'
-      ? '多人入镜，跳过测量'
-      : '当前帧不可测';
+      ? L('多人入镜，跳过测量', 'Multiple people in view')
+      : L('当前帧不可测', 'Not measurable');
   const manual = swings.find((s) => s.manual && s.index === nearest(frames, t));
-  $('mark').innerHTML = icon(manual ? 'close' : 'plus') + (manual ? '移除标记' : '标记当前帧');
-  $('stamp').textContent = demo ? '空挥示例 · 模拟数据' : valid ? '姿态回放' : '当前帧不可测';
+  $('mark').innerHTML =
+    icon(manual ? 'close' : 'plus') +
+    (manual ? L('移除标记', 'Remove') : L('标记当前帧', 'Mark frame'));
+  $('stamp').textContent = demo
+    ? L('空挥示例 · 模拟数据', 'Demo · simulated')
+    : valid
+      ? L('姿态回放', 'Pose replay')
+      : L('当前帧不可测', 'Not measurable');
   if (!demo && swings[selected]?.manual && Math.abs(t - swings[selected].at) < 0.04)
-    $('stamp').textContent = '手动标记';
+    $('stamp').textContent = L('手动标记', 'Manual marker');
   drawNeedle?.(t);
 }
 function redrawGraph() {
@@ -84,7 +106,7 @@ function redrawGraph() {
 }
 function playUI() {
   $('play').innerHTML = icon(playing ? 'pause' : 'play');
-  $('play').setAttribute('aria-label', playing ? '暂停' : '播放');
+  $('play').setAttribute('aria-label', playing ? L('暂停', 'Pause') : L('播放', 'Play'));
 }
 function pause() {
   playing = false;
@@ -92,7 +114,16 @@ function pause() {
   v.pause();
   playUI();
 }
-function jump(t, stop = true) {
+function jump(t, stop = true, sync = false) {
+  if (sync) {
+    syncAt(t);
+    if (
+      pressed('loop') &&
+      state.review.swings[state.selected] &&
+      (t < state.review.swings[state.selected].start || t > state.review.swings[state.selected].end)
+    )
+      setPressed('loop', false);
+  }
   if (stop) pause();
   state.t = clamp(t, state.start, state.end);
   if (!state.demo && Number.isFinite(v.duration)) v.currentTime = state.t;
@@ -109,10 +140,7 @@ function tick(now) {
     jump(state.end);
     return;
   } else {
-    if (!pressed('loop') && s) {
-      const index = state.review.swings.findIndex((a) => Math.abs(a.at - state.t) < 0.14);
-      if (index >= 0 && index !== state.selected) selectSwing(index, false);
-    }
+    if (!pressed('loop') && s) syncAt(state.t);
     renderFrame();
   }
   raf = requestAnimationFrame(tick);
@@ -135,7 +163,9 @@ async function play() {
     } catch {
       if (playing) {
         pause();
-        notify('无法播放这段视频，请尝试其他编码。');
+        notify(
+          L('无法播放这段视频，请尝试其他编码。', 'Cannot play this video. Try another codec.'),
+        );
       }
       return;
     }
@@ -153,125 +183,105 @@ function selectSwing(index, go = true) {
     0,
     s.advice.findIndex((a) => a.kind === 'focus'),
   );
-  if (s.advice[state.phase].kind === 'gap') state.phase = 1;
+  if (!s.bookmark && s.advice[state.phase]?.kind === 'gap')
+    state.phase =
+      s.advice[2]?.kind !== 'gap'
+        ? 2
+        : Math.max(
+            0,
+            s.advice.findIndex((a) => a.kind !== 'gap'),
+          );
   panel();
   redrawGraph();
   if (go) jump(s.at);
 }
-function panel() {
-  const { swings, good, coverage, frames, hint, issues } = state.review;
-  const s = swings[state.selected];
-  $('total').textContent = swings.length ? '共 ' + swings.length + ' 次标记' : '尚无标记';
-  $('selectbar').hidden = !s;
-  $('peak').hidden = !s;
-  $('left').disabled = state.selected <= 0;
-  $('right').disabled = state.selected >= swings.length - 1;
-  $('loop').disabled = !s;
-  if (!s) setPressed('loop', false);
-  $('swings').replaceChildren();
-  swings.forEach((item, i) => {
-    const b = document.createElement('button');
-    b.textContent = '第 ' + (i + 1) + ' 次' + (item.manual ? ' *' : '');
-    b.title = (item.manual ? '手动标记 ' : '腕高候选 ') + clock(item.at);
-    b.setAttribute('aria-pressed', String(i === state.selected));
-    b.onclick = () => selectSwing(i);
-    $('swings').append(b);
-  });
-  const active = $('swings').children[state.selected];
-  if (active)
-    $('swings').scrollLeft = active.offsetLeft - ($('swings').clientWidth - active.clientWidth) / 2;
-  const percent = Math.round(100 * coverage) + '%';
-  const root = $('advice');
-  if (!s) {
-    root.innerHTML =
-      '<div id="empty"><h3>没有找到清晰的挥拍高点</h3><p>' +
-      hint +
-      '</p><ul><li>可测帧 ' +
-      good +
-      ' / ' +
-      frames.length +
-      '（' +
-      percent +
-      '）</li>' +
-      '<li>多人入镜 ' +
-      (issues.many || 0) +
-      ' 帧，未检出人物 ' +
-      (issues.missing || 0) +
-      ' 帧</li>' +
-      '<li>关键点不清或人物偏小 ' +
-      ((issues.small || 0) + (issues.arm || 0) + (issues.torso || 0)) +
-      ' 帧</li></ul>' +
-      '<p>单人、固定机位，尽量拍全持拍手和髋部。若有清楚画面，可以手动标记，在该位置做局部复盘。</p></div>';
-    return;
-  }
-  $('peak').innerHTML =
-    icon('locate') + (s.manual ? '回到标记帧' : '回到腕高点') + ' ' + s.at.toFixed(2) + 's';
-  root.innerHTML =
-    '<div class="metrics"><div>腕高 / 躯干<strong>' +
-    s.height.toFixed(2) +
-    '<small>×</small></strong></div>' +
-    '<div>持拍侧肘角<strong>' +
-    Math.round(s.angle) +
-    '<small>°</small></strong></div><div title="本段视频可测帧占比">全段可测帧<strong>' +
-    Math.round(coverage * 100) +
-    '<small>%</small></strong></div></div>';
-  s.advice.forEach((a, i) => {
-    const section = document.createElement('div');
-    section.className = 'stage ' + a.kind;
-    const expanded = i === state.phase;
-    section.innerHTML =
-      '<button class="stagebtn" aria-expanded="' +
-      expanded +
-      '"><span class="phase">' +
-      a.name +
-      '</span>' +
-      a.title +
-      '<span class="sec">' +
-      (a.at == null ? '' : icon('play') + a.at.toFixed(2) + 's') +
-      '</span>' +
-      icon('down') +
-      '</button>' +
-      (expanded ? '<p>' + a.detail + '</p>' : '');
-    section.querySelector('button').onclick = () => {
-      state.phase = i;
-      panel();
-      if (a.at != null) jump(a.at);
-      else pause();
-      $('advice').querySelectorAll('.stagebtn')[i].focus({ preventScroll: true });
-    };
-    root.append(section);
-  });
-  const a = s.advice[state.phase];
-  const box = document.createElement('div');
-  box.className = 'exercise';
-  box.innerHTML =
-    '<b>' +
-    icon(a.kind === 'gap' ? 'info' : 'bolt') +
-    (a.kind === 'gap' ? '怎么补拍' : '下一组练习') +
-    '</b><p>' +
-    a.drill +
-    '</p>';
-  root.append(box);
+function syncAt(t) {
+  const list = state.review.swings;
+  if (!list.length) return;
+  const idx = nearest(
+    list.map((s) => ({ t: s.at })),
+    t,
+  );
+  if (state.selected !== idx) selectSwing(idx, false);
 }
-
-function display(input) {
-  pause();
-  const { demo, raw, w, h, hand, mirror, start, end, name } = input;
-  state = { ...input, review: analyze(raw, w, h, hand, mirror), selected: 0, phase: 0, t: start };
-  const r = state.review;
-  v.hidden = demo;
-  $('screen').classList.toggle('portrait', w < h);
-  $('seek').min = start;
-  $('seek').max = end;
-  setPressed('loop', false);
-  setPressed('bones', true);
-  setPressed('trail', true);
-  $('type').textContent = demo ? '模拟示例' : '本机分析';
+function step(delta) {
+  const times = state.stamps;
+  let next = state.t + delta / state.fps;
+  if (times?.length) {
+    const pos = nearest(
+      times.map((t) => ({ t })),
+      state.t,
+    );
+    const offset =
+      delta > 0 ? (times[pos] > state.t + 0.0005 ? 0 : 1) : times[pos] < state.t - 0.0005 ? 0 : -1;
+    const nextIndex = pos + offset;
+    if (times[nextIndex] != null) next = times[nextIndex];
+  }
+  jump(next, true, true);
+}
+function panel() {
+  const selected = state.review.swings[state.selected];
+  const canCompare = !!selected && !selected.bookmark;
+  $('compare').disabled = !canCompare;
+  $('compare').title = canCompare
+    ? L('按动作标记对齐教学示意', 'Align the illustration to this marker')
+    : L('请先选择一次可测的挥拍', 'Select a measurable swing first');
+  if (!canCompare && pressed('compare')) setComparison(false);
+  drawPanel(state, selectSwing, (i) => {
+    if (pressed('team')) {
+      setPressed('team', false);
+      $('summary').hidden = true;
+    }
+    state.phase = i;
+    const a = state.review.swings[state.selected].advice[i];
+    panel();
+    if (a.at != null) jump(a.at);
+    else pause();
+    $('advice').querySelectorAll('.stagebtn')[i].focus({ preventScroll: true });
+  });
+  const paths = $('flightList');
+  paths.replaceChildren();
+  for (const [i, line] of state.tracks.entries()) {
+    if (!line.length) continue;
+    const b = document.createElement('button');
+    b.textContent = i + 1 + ' · ' + line[0].t.toFixed(2) + 's';
+    b.title = L('定位球路片段 ', 'Seek flight segment ') + (i + 1);
+    b.onclick = () => {
+      setPressed('flight', true);
+      jump(line[Math.floor(line.length / 2)].t, true, true);
+    };
+    paths.append(b);
+  }
+}
+function prepareLabels() {
+  translate(en);
+  $('profiles').replaceChildren();
+  $('action').replaceChildren();
+  for (const mode of Object.keys(modes)) {
+    const b = document.createElement('button');
+    b.textContent = nameOf(mode, en);
+    b.dataset.mode = mode;
+    b.onclick = () => {
+      if (state.mode === mode) return;
+      if (state.demo) demo(mode);
+      else display({ ...state, mode, baseline: null, saved: false, marks: [] });
+    };
+    $('profiles').append(b);
+    $('action').append(new Option(nameOf(mode, en), mode));
+  }
+}
+function meta() {
+  const { demo, hand, mirror, mode, start, end, name } = state;
+  $('type').textContent = demo ? L('模拟示例', 'Demo') : L('本机分析', 'On device');
+  $('heading').textContent = nameOf(mode, en) + L('复盘', ' review');
+  $('refTitle').textContent = L('教学示意 · ', 'Illustration · ') + nameOf(mode, en);
   $('info').replaceChildren();
   const parts = [
-    name,
-    (hand === 'left' ? '左手' : '右手') + '持拍' + (mirror ? ' · 镜像' : ''),
-    (end - start).toFixed(1) + ' 秒',
+    demo ? L('连续空挥', 'Shadow practice') : name,
+    (hand === 'left' ? L('左手', 'Left') : L('右手', 'Right')) +
+      L('持拍', '-handed') +
+      (mirror ? L(' · 镜像', ' · Mirrored') : ''),
+    (end - start).toFixed(1) + L(' 秒', ' s'),
   ];
   for (const [i, part] of parts.entries()) {
     const el = document.createElement('span');
@@ -280,13 +290,63 @@ function display(input) {
     else $('info').append(document.createElement('b'));
     $('info').append(el);
   }
+  for (const b of $('profiles').children)
+    b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   $('notes').textContent =
     (demo
-      ? '示例使用自制动画和模拟关节数据。'
-      : r.coverage < 0.65
-        ? '可测帧偏少，请核对骨架后再参考建议。'
-        : '') + '腕高点仅用于定位画面，不能确定真实触球。二维测量受机位和遮挡影响。';
+      ? L('示例使用自制动画和模拟关节数据。', 'Illustrated demo with simulated points. ')
+      : state.review.coverage < 0.65
+        ? L('可测帧偏少，请先核对骨架。', 'Low coverage. Verify the pose first. ')
+        : '') +
+    L(
+      '二维测量和触球候选仅供回看，请以原片为准。',
+      'Verify all 2-D observations and contact cues against the video.',
+    );
+  comparison(state);
+}
+function enrich(s) {
+  if (!s) return;
+  s.cue = state.flight
+    ? locate(s, state.review, state.tracks, state.sounds, state.w / state.h)
+    : null;
+  s.contact = s.cue;
+}
+function display(input) {
+  pause();
+  const { demo, raw, w, h, hand, mirror, start, mode, marks = [] } = input;
+  state = {
+    fps: FPS,
+    tracks: [],
+    sounds: [],
+    ...input,
+    en,
+    review: analyze(raw, w, h, hand, mirror, {
+      mode,
+      en,
+      crop: input.crop,
+      fps: input.fps || FPS,
+      tracks: input.tracks,
+    }),
+    selected: 0,
+    phase: 0,
+    t: start,
+  };
+  const r = state.review;
+  for (const i of marks)
+    if (r.frames[i] && !r.frames[i].issue && !r.swings.some((s) => Math.abs(i - s.index) < 2))
+      r.swings.push(describe(r.frames, i, true, mode, en));
+  r.swings.sort((a, b) => a.at - b.at);
+  r.swings.forEach(enrich);
+  v.hidden = demo;
+  $('screen').classList.toggle('portrait', w < h);
+  $('seek').min = start;
+  $('seek').max = state.end;
+  setPressed('loop', false);
+  setPressed('bones', true);
+  setPressed('trail', true);
+  setPressed('flight', true);
   for (const k of ['mark', 'settings', 'reset']) $(k).hidden = demo;
+  meta();
   if (r.swings.length) selectSwing(0);
   else {
     panel();
@@ -294,7 +354,131 @@ function display(input) {
     jump(start);
   }
 }
-function demo() {
+function toggleChoice(id, other) {
+  const on = !pressed(id);
+  setPressed(id, on);
+  $(other).hidden = !on;
+  renderFrame();
+}
+function recalc(hand, mirror) {
+  const t = state.t,
+    marks = state.review.swings.filter((s) => s.manual).map((s) => s.index);
+  display({ ...state, hand, mirror, marks, saved: false, baseline: null });
+  jump(t, true, true);
+}
+function changeLanguage() {
+  pause();
+  en = !en;
+  state.en = en;
+  prepareLabels();
+  const r = analyze(state.raw, state.w, state.h, state.hand, state.mirror, {
+    mode: state.mode,
+    en,
+    crop: state.crop,
+    fps: state.fps,
+  });
+  state.review.hint = r.hint;
+  for (const s of state.review.swings)
+    s.advice = describe(state.review.frames, s.index, s.manual, state.mode, en).advice;
+  meta();
+  panel();
+  playUI();
+  redrawGraph();
+  renderFrame();
+}
+function download(name, blob) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 20000);
+}
+function setComparison(on) {
+  setPressed('compare', on);
+  $('modelView').hidden = !on;
+  $('films').classList.toggle('split', on);
+}
+function install() {
+  ui('language', changeLanguage);
+  ui('compare', () => {
+    setComparison(!pressed('compare'));
+    renderFrame();
+  });
+  ui('team', () => {
+    toggleChoice('team', 'summary');
+    if (pressed('team')) $('summary').scrollIntoView({ block: 'nearest' });
+  });
+  ui('history', () => {
+    pause();
+    historyUI(
+      state,
+      (baseline) => {
+        state.baseline = baseline;
+        comparison(state);
+        if (baseline) {
+          $('records').close();
+          $('comparison').scrollIntoView({ block: 'center' });
+        }
+      },
+      (msg) => {
+        $('storageNote').textContent = msg;
+      },
+    );
+    $('records').showModal();
+  });
+  ui('locate', () => {
+    const s = state.review.swings[state.selected];
+    if (s?.contact) jump(s.contact.t);
+  });
+  ui('confirm', () => {
+    const s = state.review.swings[state.selected];
+    if (!s || s.bookmark) return;
+    pause();
+    if (s.contact?.source === 'manual') s.contact = s.cue;
+    else if (Math.abs(state.t - s.at) > 0.7) {
+      notify(L('请定位到本次标记前后 0.7 秒内', 'Seek within 0.7 s of the selected marker'));
+      return;
+    } else s.contact = { t: state.t, source: 'manual' };
+    state.saved = false;
+    panel();
+    renderFrame();
+  });
+  ui('export', () => {
+    pause();
+    $('outputNote').textContent = L(
+      '图片包含当前画面和选中的阶段，分享前请确认肖像隐私。文本包含全部动作和触球标记。',
+      'The PNG includes the current picture. Check privacy before sharing. The text covers all markers.',
+    );
+    $('outputs').showModal();
+  });
+  ui('txt', () => {
+    save('ShuttleReview-' + state.mode + (state.demo ? '-demo' : '') + '.txt', report(state));
+    $('outputs').close();
+  });
+  ui('png', async () => {
+    $('png').disabled = true;
+    try {
+      if (!state.demo && v.seeking) await waitFor(v, 'seeked');
+      const still = document.createElement('canvas');
+      const factor = Math.min(1.5, 1440 / Math.max(state.w, state.h));
+      still.width = Math.round(state.w * factor);
+      still.height = Math.round(state.h * factor);
+      paint(still, state, pressed('bones'), pressed('trail'));
+      const blob = await imageReport(state, still);
+      if (blob)
+        download('ShuttleReview-' + state.mode + (state.demo ? '-demo' : '') + '.png', blob);
+      $('outputs').close();
+    } catch {
+      $('outputNote').textContent = L(
+        '图片导出失败，请暂停后重试',
+        'Pause the video and try again.',
+      );
+    } finally {
+      $('png').disabled = false;
+    }
+  });
+}
+function demo(mode = 'clear') {
   pause();
   const old = v.src;
   v.removeAttribute('src');
@@ -303,7 +487,8 @@ function demo() {
   display({
     demo: true,
     name: '连续空挥',
-    raw: demoData(),
+    raw: demoData(mode),
+    mode,
     w: WIDTH,
     h: HEIGHT,
     hand: 'right',
@@ -317,13 +502,15 @@ function mark() {
   const { frames, swings } = state.review;
   const i = nearest(frames, state.t),
     f = frames[i];
-  if (!f || f.issue || Math.abs(state.t - f.t) > 0.077) {
-    notify('此帧关节不清楚，请换一帧再标记。');
+  if (!f || f.issue || Math.abs(state.t - f.t) > 1.12 / state.fps) {
+    notify(L('此帧关节不清楚，请换一帧再标记。', 'Joints unclear. Choose another frame.'));
     return;
   }
   const old = swings.findIndex((s) => s.index === i);
   if (old >= 0 && swings[old].manual) {
     swings.splice(old, 1);
+    state.saved = false;
+    comparison(state);
     if (swings.length) selectSwing(Math.min(old, swings.length - 1), false);
     else {
       state.selected = 0;
@@ -334,18 +521,21 @@ function mark() {
     return;
   }
   if (swings.some((s) => Math.abs(s.at - f.t) < 0.12)) {
-    notify('这里已有标记。请移动到其他画面。');
+    notify(L('这里已有标记。请移动到其他画面。', 'There is already a nearby marker.'));
     return;
   }
-  const added = describe(frames, i, true);
+  const added = describe(frames, i, true, state.mode, en);
+  state.saved = false;
+  enrich(added);
   swings.push(added);
   swings.sort((a, b) => a.at - b.at);
   selectSwing(swings.indexOf(added));
-  notify('已添加手动标记，星号表示手动选帧。');
+  comparison(state);
+  notify(L('已添加手动标记，星号表示手动选帧。', 'Manual marker added (*)'));
 }
 
-ui('prev', () => jump(state.t - 1 / FPS));
-ui('next', () => jump(state.t + 1 / FPS));
+ui('prev', () => step(-1));
+ui('next', () => step(1));
 ui('left', () => selectSwing(state.selected - 1));
 ui('right', () => selectSwing(state.selected + 1));
 ui('peak', () => jump(state.review.swings[state.selected].at));
@@ -357,7 +547,7 @@ ui('hit', () => {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => ($('flash').hidden = true), 420);
 });
-for (const id of ['bones', 'trail', 'loop'])
+for (const id of ['bones', 'trail', 'flight', 'loop'])
   ui(id, () => {
     setPressed(id, !pressed(id));
     renderFrame();
@@ -379,17 +569,14 @@ ui('full', async () => {
   }
 });
 ui('mark', mark);
-ui('reset', demo);
+ui('reset', () => demo(state.mode));
 ui('guide', () => {
   pause();
   $('help').showModal();
 });
 ui('licenses', () => save('ShuttleReview-licenses.txt', __NOTICES__));
-ui('export', () =>
-  save('羽迹-正手高远球复盘' + (state.demo ? '-模拟示例' : '') + '.txt', report(state)),
-);
 $('speed').onchange = () => (v.playbackRate = Number($('speed').value));
-$('seek').oninput = () => jump(Number($('seek').value));
+$('seek').oninput = () => jump(Number($('seek').value), true, true);
 window.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))
     return;
@@ -400,13 +587,15 @@ window.addEventListener('keydown', (e) => {
   }
   if (['ArrowRight', 'ArrowLeft'].includes(e.key)) {
     e.preventDefault();
-    jump(state.t + (e.key === 'ArrowRight' ? 1 : -1) / FPS);
+    step(e.key === 'ArrowRight' ? 1 : -1);
   }
 });
 
 function clearPreview() {
   loadJob?.abort();
   preview.pause();
+  selector.reset();
+  pendingFile = null;
   preview.removeAttribute('src');
   preview.load();
   if (fileUrl) URL.revokeObjectURL(fileUrl);
@@ -429,10 +618,17 @@ function openForm(settings = false) {
   clearPreview();
   fail();
   edit = settings;
-  $('uploadTitle').textContent = edit ? '调整持拍手' : '导入训练视频';
+  $('action').value = state.mode;
+  $('options').hidden = edit;
+  $('action').parentElement.hidden = edit;
+  $('uploadTitle').textContent = edit
+    ? L('调整持拍手', 'Racket hand')
+    : L('导入训练视频', 'Import a video');
   $('drop').hidden = edit;
   $('start').disabled = !edit;
-  $('start').textContent = edit ? '重新计算' : '开始本机分析';
+  $('start').textContent = edit
+    ? L('重新计算', 'Recalculate')
+    : L('开始本机分析', 'Analyse on device');
   $('tip').hidden = edit;
   setHand(state.hand);
   $('mirror').checked = state.mirror;
@@ -454,18 +650,19 @@ async function loadFile(file) {
   $('start').disabled = true;
   $('drop').hidden = false;
   if (file.size > 300 * 1024 * 1024) {
-    fail('文件超过 300 MB，请先截取练习片段。');
+    fail(L('文件超过 300 MB，请先截取练习片段。', 'Trim this file to 300 MB or less.'));
     return;
   }
   if (
     !file.size ||
     (!file.type.startsWith('video/') && !/\.(mp4|m4v|webm|mov)$/i.test(file.name))
   ) {
-    fail('请使用有效视频文件，建议 MP4（H.264）。');
+    fail(L('请使用有效视频文件，建议 MP4（H.264）。', 'Use a valid video such as H.264 MP4.'));
     return;
   }
   const controller = (loadJob = new AbortController());
   try {
+    pendingFile = file;
     fileUrl = URL.createObjectURL(file);
     fileName = file.name;
     const ready = waitFor(preview, 'loadeddata', controller.signal);
@@ -485,11 +682,17 @@ async function loadFile(file) {
     $('drop').hidden = true;
     $('picked').hidden = false;
     $('start').disabled = false;
-    if (preview.duration > 90) fail('当前默认选前 90 秒。可调整起止时间，最多选 90 秒。');
+    if (preview.duration > 90)
+      fail(
+        L(
+          '当前默认选前 90 秒。可调整起止时间，最多选 90 秒。',
+          'First 90 seconds selected. Change the range if needed.',
+        ),
+      );
   } catch (e) {
     if (!controller.signal.aborted) {
       clearPreview();
-      fail(e.message);
+      fail(reason(e.message, en));
     }
   }
 }
@@ -499,23 +702,7 @@ async function start() {
     mirror = $('mirror').checked;
   if (edit) {
     if (hand !== state.hand || mirror !== state.mirror) {
-      const t = state.t,
-        marks = state.review.swings.filter((s) => s.manual).map((s) => s.index);
-      display({ ...state, hand, mirror });
-      const { frames, swings } = state.review;
-      for (const i of marks)
-        if (!frames[i].issue && !swings.some((s) => Math.abs(i - s.index) < 2))
-          swings.push(describe(frames, i, true));
-      swings.sort((a, b) => a.at - b.at);
-      if (swings.length)
-        selectSwing(
-          nearest(
-            swings.map((s) => ({ t: s.at })),
-            t,
-          ),
-          false,
-        );
-      jump(t);
+      recalc(hand, mirror);
     }
     closeForm();
     return;
@@ -530,7 +717,7 @@ async function start() {
     to - from < 0.9999 ||
     to - from > 90.0001
   ) {
-    fail('请在视频范围内选择 1–90 秒的片段。');
+    fail(L('请在视频范围内选择 1–90 秒的片段。', 'Select 1–90 seconds within the video.'));
     return;
   }
   job = new AbortController();
@@ -538,10 +725,28 @@ async function start() {
   $('busy').hidden = false;
   preview.pause();
   try {
-    const raw = await extract(preview, from, to, job.signal, (p, msg) => {
-      $('progress').style.width = p * 100 + '%';
-      $('status').textContent = msg;
-    });
+    const mode = $('action').value,
+      crop = selector.read(),
+      flight = $('detect').checked,
+      fast = $('fast').checked;
+    const result = await extract(
+      preview,
+      from,
+      to,
+      job.signal,
+      (p, msg) => {
+        $('progress').style.width = p * 100 + '%';
+        $('status').textContent = en
+          ? msg
+              .replace('正在载入本机姿态模型', 'Loading model')
+              .replace('正在识别动作', 'Analysing')
+              .replace('正在对齐关键帧', 'Aligning cues')
+              .replace('帧', 'frames')
+          : msg;
+      },
+      { mode, crop, flight, fast, file: pendingFile },
+    );
+    const { frames: raw, tracks, sounds, fps, stamps } = result;
     if (job.signal.aborted) return;
     const old = v.src;
     const w = preview.videoWidth,
@@ -557,12 +762,34 @@ async function start() {
     }
     if (old.startsWith('blob:')) URL.revokeObjectURL(old);
     fileUrl = '';
-    display({ demo: false, raw, w, h, hand, mirror, start: from, end: to, name: fileName });
+    display({
+      demo: false,
+      raw,
+      w,
+      h,
+      hand,
+      mirror,
+      start: from,
+      end: to,
+      name: fileName,
+      mode,
+      crop,
+      flight,
+      fast,
+      tracks,
+      sounds,
+      fps,
+      stamps,
+    });
     clearPreview();
     modal.close();
     $('player').scrollIntoView({ block: 'nearest' });
   } catch (e) {
-    fail(job.signal.aborted ? '已停止分析。可以调整设置后重试。' : e.message);
+    fail(
+      job.signal.aborted
+        ? L('已停止分析。可以调整设置后重试。', 'Analysis stopped. Adjust settings and try again.')
+        : reason(e.message, en),
+    );
   } finally {
     job = null;
     $('form').hidden = false;
@@ -594,6 +821,9 @@ for (const key of ['dragover', 'drop'])
     e.preventDefault();
     if (key === 'drop' && !job && !$('help').open) loadFile(e.dataTransfer.files[0]);
   });
+const selector = region($, L);
+prepareLabels();
+install();
 demo();
 new ResizeObserver(() => {
   redrawGraph();
