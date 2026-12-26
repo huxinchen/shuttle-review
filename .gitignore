@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.work/
+*.local
+.env*
+.DS_Store
+*.mp4
+*.webm
+*.mov
+*.avi
+!tests/empty.webm
