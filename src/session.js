@@ -1,13 +1,16 @@
-import { nameOf, summary } from './coach.js';
-import { clock, nearest } from './analysis.js';
+import { nameOf, summary, groupMode } from './coach.js';
+import { clock } from './analysis.js';
+import { reasonFor, recognitionLabel } from './recognition.js';
+import { evidence } from './shuttle.js';
 import { drawDemo, WIDTH, HEIGHT } from './demo.js';
 const key = 'shuttle.review.history.v2',
   storage = () => window.localStorage;
 const mean = (swings, k) =>
   swings.length ? swings.reduce((n, s) => n + s[k], 0) / swings.length : 0;
 export function snapshot(state) {
-  const { review, mode, hand, demo, mirror } = state,
-    swings = review.swings.filter((s) => !s.bookmark);
+  const { review, hand, demo, mirror } = state,
+    mode = groupMode(state),
+    swings = review.swings.filter((s) => !s.bookmark && s.mode === mode && mode !== 'overhead');
   return {
     id: crypto.randomUUID(),
     at: Date.now(),
@@ -56,15 +59,34 @@ export function historyUI(state, onCompare, notify) {
     'Up to 40 sets of local metrics. No filenames, video or skeletons are saved. Compare demo and real sets separately.',
   );
   const current = snapshot(state);
+  if (state.mode === 'auto') {
+    const note = document.getElementById('storageNote');
+    note.textContent =
+      (current.count
+        ? L(
+            '本次只保存「' +
+              nameOf(current.mode) +
+              '」的 ' +
+              current.count +
+              ' 拍。切换到其他动作可分别保存。',
+            'Saving ' +
+              current.count +
+              ' × ' +
+              nameOf(current.mode, true) +
+              ' only. Select another type to save it separately. ',
+          )
+        : L('请先确认动作类型。', 'Confirm a shot type first. ')) + note.textContent;
+  }
   const save = document.getElementById('record');
-  save.disabled = !current.count || state.saved;
-  save.textContent = state.saved ? L('已保存', 'Saved') : L('保存本组数据', 'Save set');
+  const saved = state.savedTypes?.has(current.mode);
+  save.disabled = !current.count || saved;
+  save.textContent = saved ? L('已保存', 'Saved') : L('保存本组数据', 'Save set');
   save.onclick = () => {
     if (!put([current, ...records()])) {
       notify(L('浏览器未允许本地存储', 'Browser storage unavailable'));
       return;
     }
-    state.saved = true;
+    (state.savedTypes ??= new Set()).add(current.mode);
     historyUI(state, onCompare, notify);
   };
   el.replaceChildren();
@@ -110,7 +132,7 @@ export function historyUI(state, onCompare, notify) {
       }
       if (!put(records().filter((x) => x.id !== s.id))) return;
       if (state.baseline?.id === s.id) onCompare(null);
-      state.saved = false;
+      state.savedTypes?.delete(s.mode);
       historyUI(state, onCompare, notify);
     };
     card.append(date, line, compare, del);
@@ -162,7 +184,7 @@ export function reference(canvas, state) {
     ctx.translate(WIDTH, 0);
     ctx.scale(-1, 1);
   }
-  drawDemo(ctx, Math.max(0, Math.min(2.98, t)), state.mode, true);
+  drawDemo(ctx, Math.max(0, Math.min(2.98, t)), s?.mode || state.mode, true);
   ctx.restore();
 }
 export function flightLayer(c, state) {
@@ -254,7 +276,26 @@ export function textReport(state) {
         '°',
     );
     if (s.bookmark) output.push(L('书签，缺少动作依据', 'Bookmark only. Insufficient motion.'));
-    if (s.contact) output.push(source(s.contact.source, en) + ' ' + clock(s.contact.t));
+    if (s.prediction)
+      output.push(
+        recognitionLabel(s, en) +
+          ' · ' +
+          nameOf(s.mode, en) +
+          ' · ' +
+          reasonFor(s, en) +
+          (s.override
+            ? L('（原判 ', ' (original ') + nameOf(s.prediction.mode, en) + L('）', ')')
+            : ''),
+      );
+    if (s.contact)
+      output.push(
+        source(s.contact.source, en) +
+          ' ' +
+          clock(s.contact.t) +
+          ' ' +
+          evidence(s.contact, en) +
+          (s.contact.turn ? ' · ' + clock(s.contact.from) + ' – ' + clock(s.contact.to) : ''),
+      );
     for (const a of s.advice)
       output.push(
         a.name + ' ' + (a.at == null ? '' : clock(a.at) + ' ') + a.title,
@@ -288,9 +329,13 @@ export function imageReport(state, stage) {
     ctx.fillStyle = col;
     ctx.fillText(txt, x, y, w - 2 * x);
   }
-  line(L('羽迹   /   挥拍复盘', 'SHUTTLE REVIEW   /   2.0'), 56, 73, 34, '#04795f', 700);
+  line(L('羽迹   /   挥拍复盘', 'SHUTTLE REVIEW   /   2.1'), 56, 73, 34, '#04795f', 700);
   line(
-    nameOf(mode, en) + '  ·  ' + clock(t) + (demo ? L('  模拟示例', '  Simulated demo') : ''),
+    nameOf(s?.mode || mode, en) +
+      (s?.prediction ? ' · ' + recognitionLabel(s, en) : '') +
+      '  ·  ' +
+      clock(t) +
+      (demo ? L('  模拟示例', '  Simulated demo') : ''),
     56,
     145,
     49,
@@ -376,7 +421,13 @@ export function imageReport(state, stage) {
       '#38514e',
     );
   if (s?.contact)
-    line(source(s.contact.source, en) + '  ' + clock(s.contact.t), 56, 1276, 28, '#486763');
+    line(
+      source(s.contact.source, en) + '  ' + clock(s.contact.t) + '  ' + evidence(s.contact, en),
+      56,
+      1276,
+      28,
+      '#486763',
+    );
   line(
     L('二维观察，仅供回看', '2-D observations for review') +
       '   ·   huxinchen.github.io/shuttle-review',

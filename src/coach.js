@@ -38,8 +38,20 @@ export const stageNames = [
   ['随挥', 'Finish'],
   ['还原', 'Reset'],
 ];
-export const nameOf = (m, en = false) => modes[m][+en];
-export const drillOf = (m, en = false) => modes[m][2 + Number(en)];
+const general = {
+  auto: ['自动识别', 'Auto', '选择一拍查看识别依据。', 'Select a swing to review the evidence.'],
+  overhead: [
+    '过顶挥拍',
+    'Overhead',
+    '请核对出球方向、引拍与随挥，再确认本拍动作。',
+    'Check outgoing flight, wind-up and finish before selecting this shot.',
+  ],
+};
+export const nameOf = (m, en = false) => (modes[m] || general[m])[+en];
+export const drillOf = (m, en = false) => (modes[m] || general[m])[2 + Number(en)];
+export function groupMode(state) {
+  return state.mode === 'auto' ? state.review.swings[state.selected]?.mode || 'auto' : state.mode;
+}
 const med = (a) => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)];
 const wristDist = (a, b) => Math.hypot(a.dx - b.dx, a.h - b.h);
 const best = (list, value) => list.reduce((a, b) => (value(a) >= value(b) ? a : b));
@@ -111,23 +123,23 @@ export function coach(frames, index, manual, mode, en) {
       '从侧前方完整拍摄，动作前后各留一秒，肩、肘、腕和髋部保持入镜。',
       'Film from a fixed oblique angle with an extra second before and after. Keep shoulders, elbows, wrists and hips visible.',
     );
-  const drill = modes[mode];
+  const drill = modes[mode] || general[mode];
   const sides = prep.filter((g) => g.free != null);
   if (early.length < 3 || (sides.length < Math.max(3, prep.length * 0.55) && !back)) gap();
-  else if (serve || back) {
+  else if (serve || back || mode === 'overhead') {
     const base = early[0];
     add(
       base,
-      serve ? '看起始持球位置' : '看转身前的准备',
-      serve ? 'Starting position' : 'Before the turn',
+      serve ? '看起始持球位置' : back ? '看转身前的准备' : '检查准备姿态',
+      serve ? 'Starting position' : back ? 'Before the turn' : 'Check setup',
       '准备段持拍手腕相对肩线高度为 ' +
         base.h.toFixed(2) +
         ' 倍躯干。' +
-        (serve ? '手腕不能代表球的高度。' : '回看转身后是否仍能看清持拍手。'),
+        (serve ? '手腕不能代表球的高度。' : '回看准备时是否能看清持拍手。'),
       'Wrist height at setup was ' +
         base.h.toFixed(2) +
         ' torso lengths relative to the shoulders. ' +
-        (serve ? 'This does not measure the shuttle.' : 'Check visibility through the turn.'),
+        (serve ? 'This does not measure the shuttle.' : 'Check visibility through setup.'),
       drill[2],
       drill[3],
     );
@@ -225,7 +237,13 @@ export function coach(frames, index, manual, mode, en) {
         (opened
           ? 'Extension is visible.'
           : 'Check camera angle and occlusion before judging the reach.'),
-      (back ? '回看反手引肘，' : '向持拍肩前上方自然伸展，') + '避免刻意锁肘。' + drill[2],
+      (back
+        ? '回看反手引肘，'
+        : mode === 'overhead'
+          ? '核对抬臂过程，'
+          : '向持拍肩前上方自然伸展，') +
+        '避免刻意锁肘。' +
+        drill[2],
       'Reach naturally without locking the elbow. ' + drill[3],
       !opened,
     );
@@ -277,6 +295,23 @@ export function coach(frames, index, manual, mode, en) {
 
 export function summary(swings, mode, en) {
   const valid = swings.filter((s) => !s.bookmark);
+  if (mode === 'auto' && valid.length) {
+    const counts = [...Object.keys(modes), 'overhead']
+      .map((m) => [m, valid.filter((s) => s.mode === m).length])
+      .filter(([, count]) => count);
+    const detail = counts.map(([m, n]) => nameOf(m, en) + ' × ' + n).join(' · ');
+    const pending = valid.filter((s) => !s.override && s.prediction?.tentative).length;
+    return {
+      title: en ? 'Shots in this set' : '本组动作分布',
+      detail:
+        detail +
+        (pending
+          ? en
+            ? '. Review ' + pending + ' tentative results.'
+            : '。建议复核 ' + pending + ' 次初判或待确认动作。'
+          : ''),
+    };
+  }
   if (!valid.length)
     return {
       title: en ? 'No motion evidence' : '未找到可复盘的动作',

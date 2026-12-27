@@ -126,7 +126,9 @@ export async function extract(video, start, end, signal, progress, options = {})
     const stamps = [];
     for await (const sample of decode(dec, video, times, signal, waitFor)) {
       check();
-      const { t, actual } = sample;
+      const { actual } = sample;
+      // Use the presentation time of the decoded frame for both wrist and shuttle.
+      const t = Math.max(start, actual);
       usingFast ||= sample.fast;
       if (actual > actualPrev + 1e-5) {
         stamps.push(Math.max(start, actual));
@@ -136,7 +138,7 @@ export async function extract(video, start, end, signal, progress, options = {})
         }
         actualPrev = actual;
       }
-      if (processed % stride === 0) {
+      if (processed % stride === 0 && (!frames.length || t > frames.at(-1).t + 0.001)) {
         const iw = sample.fast ? dw : w,
           ih = sample.fast ? dh : h;
         ctx.drawImage(

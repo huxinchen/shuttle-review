@@ -1,5 +1,6 @@
 import { coach } from './coach.js';
-import { reversals } from './shuttle.js';
+import { reversals, locate } from './shuttle.js';
+import { shortPush, classify } from './recognition.js';
 // Times in seconds, positions in video coordinates [x / width, y / height, visibility].
 // Thresholds below govern signal quality and peak selection, never performance grades.
 export const visible = (p) =>
@@ -108,7 +109,31 @@ function candidates(frames) {
 export const describe = (frames, index, manual = false, mode = 'clear', en = false) =>
   coach(frames, index, manual, mode, en);
 
-function service(frames) {
+// Recompute one shot without disturbing the other markers or user-confirmed times.
+export function reviewShot(review, index, manual, mode, en, options, edit = {}) {
+  const { aspect, tracks = [], sounds = [], stamps = [] } = options;
+  const isPush = mode === 'auto' && shortPush(review.frames, index, review.left, aspect);
+  const initial = mode === 'auto' ? (isPush ? 'serve' : 'overhead') : mode;
+  const first = describe(review.frames, index, manual, initial, en);
+  if (!first || first.bookmark) return first;
+  const find = (s) =>
+    options.flight === false ? null : locate(s, review, tracks, sounds, aspect, stamps);
+  let cue = find(first);
+  const prediction = mode === 'auto' ? classify(review, first, cue, aspect) : null;
+  const override = prediction ? edit.override : null;
+  const profile = override || prediction?.mode || mode;
+  // A user-selected correction changes the coaching profile of an established
+  // swing. It must not turn a measurable manual swing into an uneditable bookmark.
+  const shot =
+    profile === initial ? first : { ...describe(review.frames, index, false, profile, en), manual };
+  if ((profile === 'serve') !== (initial === 'serve')) cue = find(shot);
+  if (prediction) Object.assign(shot, { prediction, override });
+  if (cue || options.flight)
+    Object.assign(shot, { cue, contact: edit.contact?.source === 'manual' ? edit.contact : cue });
+  return shot;
+}
+
+function service(frames, accept = () => true) {
   const options = [];
   for (let i = 2; i < frames.length - 2; i++) {
     const f = frames[i],
@@ -117,7 +142,7 @@ function service(frames) {
     if (f.issue || a.run !== f.run || b.run !== f.run || f.h > 0.16 || f.h < -1.5) continue;
     const move = Math.hypot(a.dx - b.dx, a.h - b.h);
     const delta = Math.abs(a.elbow - b.elbow);
-    if (move > 0.22 && Math.abs(a.dx - b.dx) > 0.055 && delta > 4 && b.h >= a.h - 0.06)
+    if (move > 0.22 && Math.abs(a.dx - b.dx) > 0.055 && delta > 4 && b.h >= a.h - 0.06 && accept(i))
       options.push({ i, t: f.t, v: move + delta / 160 });
   }
   const chosen = [];
@@ -197,7 +222,20 @@ export function analyze(input, w, h, hand = 'right', mirrored = false, options =
     }
     indices.sort((a, b) => a - b);
   }
-  const swings = indices.map((i) => describe(frames, i, false, mode, en));
+  if (mode === 'auto' && good >= 8 && coverage >= 0.2) {
+    const serves = service(
+      frames,
+      (i) =>
+        indices.every((j) => Math.abs(frames[i].t - frames[j].t) > 1.12) &&
+        shortPush(frames, i, left, w / h),
+    );
+    indices.push(...serves);
+    indices.sort((a, b) => a - b);
+  }
+  const opts = { ...options, aspect: w / h };
+  const swings = indices.map((i) =>
+    reviewShot({ frames, left }, i, false, mode, en, opts, options.edits?.get(i)),
+  );
   const reason = Object.entries(issues).sort((a, b) => b[1] - a[1])[0]?.[0];
   const hints = {
     many: '画面中有多人，请裁剪到一位球员后重试。',

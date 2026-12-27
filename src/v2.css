@@ -34,6 +34,129 @@
   min-width: 0;
 }
 #profiles {
+  flex-wrap: wrap;
+}
+#profiles button[data-mode='auto'] {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+#profiles button[data-mode='auto']::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #688e80;
+}
+#profiles button[data-mode='auto'][aria-pressed='true']::before {
+  background: #008a62;
+  box-shadow: 0 0 0 3px #bfe3d6;
+}
+#swings button:has(small) {
+  padding: 7px 9px;
+  min-width: max-content;
+  line-height: 1.4;
+  min-height: 52px;
+}
+#swings button small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.92;
+}
+#shot {
+  margin-top: 12px;
+  padding: 11px 13px;
+  background: #eff7f4;
+  border: 1px solid #d9ebe3;
+  border-radius: 11px;
+}
+#shot .bar {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#shot strong {
+  font-size: 15px;
+  flex: 1 0 auto;
+}
+#shotLabel {
+  background: #d4eee1;
+  color: #005f47;
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+#shot.tentative #shotLabel {
+  background: #ffedcd;
+  color: #804505;
+}
+#shotReason,
+#evidence {
+  font-size: 12px;
+  color: #50685f;
+  line-height: 1.55;
+  margin: 5px 0 0;
+}
+#shotFix {
+  font: inherit;
+  font-size: 12px;
+  border-radius: 7px;
+  background: #fff;
+  padding: 6px;
+  border: 1px solid #cfe3de;
+  color: #135849;
+  max-width: 140px;
+  cursor: pointer;
+}
+#evidence {
+  color: #814615;
+}
+.cueSteps {
+  margin-top: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: #f2f7f5;
+  border-radius: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cueSteps button {
+  padding: 9px 10px;
+  color: #00705c;
+}
+#summary p + p,
+#summary .counts + p {
+  margin-top: 9px;
+}
+#impact .bar {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+@media (max-width: 630px) {
+  #profiles button {
+    flex: 1 1 29% !important;
+    justify-content: center;
+  }
+  [lang='en'] #profiles button {
+    flex-basis: 43% !important;
+  }
+  #shot {
+    padding: 9px;
+  }
+  #shot strong {
+    font-size: 13px;
+  }
+  .cueSteps {
+    gap: 8px;
+  }
+  .cueSteps button {
+    font-size: 12px;
+  }
+}
+#profiles {
   overflow: auto;
   scrollbar-width: thin;
   max-width: 100%;

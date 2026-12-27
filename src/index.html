@@ -78,7 +78,11 @@
         </div>
         <div class="card impact" id="impact" hidden>
           <div class="bar"><strong id="impactLabel"></strong><button id="locate" class="textbtn"></button></div>
+          <div id="evidence" hidden></div>
           <div class="bar bottom"><span id="impactHint"></span><button id="confirm" class="textbtn"></button></div>
+          <div class="cueSteps" id="cueSteps" hidden>
+            <button id="cuePrev">‹ 上一帧</button><span id="cueTime"></span><button id="cueNext">下一帧 ›</button>
+          </div>
           <div id="flightList" aria-label="Flight segments"></div>
         </div>
         <div class="card tracebox">
@@ -96,6 +100,10 @@
           <div id="swings" aria-label="选择挥拍"></div>
           <button id="right" aria-label="下一次挥拍"><i data-i="right"></i></button>
         </div>
+        <section id="shot" hidden>
+          <div class="bar"><span id="shotLabel"></span><strong id="shotName"></strong><label><select id="shotFix" aria-label="修正本拍"></select></label></div>
+          <p id="shotReason"></p>
+        </section>
         <div id="advice"></div>
         <div class="summary" id="summary" hidden></div>
         <div class="spacer"></div>
@@ -110,7 +118,7 @@
       <div><i data-i="info"></i><span id="notes"></span></div>
       <div class="manage"><button id="settings" hidden>调整持拍手</button><button id="reset" hidden>清空并返回示例</button></div>
     </section>
-    <footer><span>羽迹 <b>/</b> SHUTTLE REVIEW　v2.0.0</span><a href="https://github.com/huxinchen/shuttle-review/releases/latest" target="_blank" rel="noopener noreferrer">下载离线版 <i data-i="export"></i></a></footer>
+    <footer><span>羽迹 <b>/</b> SHUTTLE REVIEW　v2.1.0</span><a href="https://github.com/huxinchen/shuttle-review/releases/latest" target="_blank" rel="noopener noreferrer">下载离线版 <i data-i="export"></i></a></footer>
   </main>
   <input hidden type="file" id="file" accept="video/*,.mp4,.webm,.mov,.m4v">
   <dialog id="upload">

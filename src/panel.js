@@ -1,7 +1,9 @@
 import { icon } from './icons.js';
-import { nameOf, summary } from './coach.js';
+import { modes, nameOf, summary } from './coach.js';
 import { source } from './session.js';
 import { clock } from './analysis.js';
+import { reasonFor, recognitionLabel } from './recognition.js';
+import { evidence } from './shuttle.js';
 const $ = (id) => document.getElementById(id);
 export function drawPanel(state, selectSwing, openPhase) {
   const {
@@ -11,6 +13,20 @@ export function drawPanel(state, selectSwing, openPhase) {
     } = state,
     L = (a, b) => (en ? b : a);
   const s = swings[state.selected];
+  const showType = !!s?.prediction && !s.bookmark;
+  $('shot').hidden = !showType;
+  if (showType) {
+    $('shotName').textContent = nameOf(s.mode, en);
+    $('shotLabel').textContent = recognitionLabel(s, en);
+    $('shot').classList.toggle('tentative', !!s.prediction.tentative && !s.override);
+    $('shotReason').textContent = reasonFor(s, en);
+    const select = $('shotFix');
+    select.replaceChildren(
+      new Option(s.override ? L('恢复自动', 'Reset to auto') : L('修正本拍', 'Correct shot'), ''),
+    );
+    for (const key of Object.keys(modes)) select.append(new Option(nameOf(key, en), key));
+    select.value = s.override || '';
+  }
   $('total').textContent = L('共 ' + swings.length + ' 个标记', swings.length + ' markers');
   $('selectbar').hidden = !s;
   $('peak').hidden = !s;
@@ -28,6 +44,12 @@ export function drawPanel(state, selectSwing, openPhase) {
         : L('第 ' + (i + 1) + ' 次', 'Rep ' + (i + 1))) + (item.manual ? ' *' : '');
     b.title =
       (item.manual ? L('手动标记 ', 'Manual ') : L('动作候选 ', 'Motion ')) + clock(item.at);
+    if (item.prediction) {
+      b.title += ' · ' + nameOf(item.mode, en);
+      const line = document.createElement('small');
+      line.textContent = nameOf(item.mode, en);
+      b.append(line);
+    }
     b.setAttribute('aria-pressed', String(i === state.selected));
     b.onclick = () => selectSwing(i);
     list.append(b);
@@ -44,10 +66,15 @@ export function drawPanel(state, selectSwing, openPhase) {
     smash: 'https://shuttletime.bwfbadminton.com/video-clips',
     drop: 'https://www.badminton.org.au/wp-content/uploads/2022/11/1.-BWF-ST-Teachers-Manual_Inclusivity_ENGLISH.pdf#page=76',
   };
-  document.querySelector('.asidefoot a').href = models[mode];
+  const lesson = document.querySelector('.asidefoot a');
+  lesson.hidden = !models[s?.mode || mode];
+  if (!lesson.hidden) lesson.href = models[s?.mode || mode];
   const actual = swings.filter((a) => !a.bookmark);
   const all = actual.map((a) => a.height),
-    spread = all.length > 1 ? (Math.max(...all) - Math.min(...all)).toFixed(2) : null;
+    spread =
+      all.length > 1 && new Set(actual.map((a) => a.mode)).size === 1
+        ? (Math.max(...all) - Math.min(...all)).toFixed(2)
+        : null;
   const triggered = actual.filter((a) => a.advice.some((v) => v.kind === 'focus'));
   $('summary').innerHTML =
     '<h3>' +
@@ -61,7 +88,19 @@ export function drawPanel(state, selectSwing, openPhase) {
     actual.filter((a) => a.advice.some((b) => b.kind === 'gap')).length +
     (spread ? L(' · 腕高极差 ', ' · Wrist range ') + spread + '×' : '') +
     '</div>';
-  if (triggered.length) {
+  if (mode === 'auto') {
+    for (const m of new Set(actual.map((s) => s.mode))) {
+      const line = document.createElement('p');
+      const guide = summary(
+        actual.filter((s) => s.mode === m),
+        m,
+        en,
+      );
+      line.textContent = nameOf(m, en) + ' · ' + guide.title + '　' + guide.detail;
+      $('summary').append(line);
+    }
+  }
+  if (triggered.length && mode !== 'auto') {
     const btn = document.createElement('button');
     btn.className = 'textbtn';
     btn.textContent = L('查看建议对应画面', 'Review the cue');
@@ -78,24 +117,30 @@ export function drawPanel(state, selectSwing, openPhase) {
     };
     $('summary').append(btn);
   }
-  $('impact').hidden = state.demo || !state.flight;
+  $('impact').hidden = !state.flight;
   $('flight').hidden = !state.tracks?.length;
   const contact = s?.contact,
     confirmed = contact?.source === 'manual';
   $('impactLabel').textContent =
-    L('触球复核', 'Contact review') +
+    (state.demo ? L('触球复核 · 模拟', 'Simulated contact') : L('触球复核', 'Contact review')) +
     ' · ' +
     (state.tracks?.length || 0) +
     L(' 段球路', ' flight segments');
   $('locate').hidden = !contact;
   if (contact) $('locate').textContent = source(contact.source, en) + ' ' + clock(contact.t);
+  $('evidence').hidden = !contact || confirmed;
+  $('evidence').textContent =
+    evidence(contact, en) +
+    (contact?.turn ? '　' + clock(contact.from) + ' – ' + clock(contact.to) : '');
+  $('cueSteps').hidden = !s || !!s.bookmark;
+  $('cueTime').textContent = clock(state.t);
   $('impactHint').textContent =
     !s || s.bookmark
       ? L('请先标记一次可见挥拍', 'Mark a visible swing first')
       : confirmed
         ? L('以你的标记为准', 'Confirmed by you')
         : contact
-          ? L('点候选时间，逐帧核对后确认', 'Seek the cue and verify the frame')
+          ? L('点时间定位，逐帧核对后确认', 'Seek the cue and check the frame')
           : L('自动依据不足，可逐帧手动确认', 'No reliable cue. Verify manually.');
   $('confirm').hidden = !s || s.bookmark;
   $('confirm').textContent = confirmed ? L('撤销确认', 'Undo') : L('确认当前帧', 'Confirm frame');

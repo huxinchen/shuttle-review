@@ -7,6 +7,7 @@ const zoom = 0.925;
 const leftMargin = (1 - zoom) * 500,
   topMargin = (1 - zoom) * 505;
 const rad = (a) => (a * Math.PI) / 180;
+const sequence = ['clear', 'smash', 'serve'];
 const add = (p, x, y) => [p[0] + x, p[1] + y];
 const bone = (p, l, a) => add(p, l * Math.cos(rad(a)), l * Math.sin(rad(a)));
 const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -32,6 +33,7 @@ const keys = [
 export function pose(t, mode = 'clear', reference = false) {
   const rep = Math.min(2, Math.floor(t / 3)),
     u = t % 3;
+  if (mode === 'auto') mode = sequence[rep];
   const i = Math.max(
     1,
     keys.findIndex((row) => row[0] > u),
@@ -126,6 +128,32 @@ export function pose(t, mode = 'clear', reference = false) {
     ra,
   ];
   return { pts, shaft, lean, gaze, neck, pelvis, lift };
+}
+// Synthetic tracks for the mixed demonstration. Only observed positions and times
+// are passed to the same recognizer used for imported videos.
+export function demoFlights() {
+  const tracks = [];
+  sequence.forEach((shot, i) => {
+    const t = i * 3 + (shot === 'serve' ? 22 : 23) / 15;
+    const p = pose(t, shot);
+    const head = bone(p.pts[10], 103, p.shaft);
+    const x = (leftMargin + head[0] * zoom) / WIDTH,
+      y = (topMargin + head[1] * zoom) / HEIGHT;
+    const line = (dx, dy, sign, n) =>
+      Array.from({ length: n }, (_, k) => {
+        const dt = (k + (sign < 0 ? 0.5 : shot === 'serve' ? 0 : 0.5)) / 30;
+        return { t: t + sign * dt, x: x + (dx * dt * HEIGHT) / WIDTH, y: y + dy * dt };
+      }).sort((a, b) => a.t - b.t);
+    if (shot !== 'serve') tracks.push(line(1, -0.28, -1, 6));
+    tracks.push(
+      shot === 'serve'
+        ? line(0.95, -0.35, 1, 10)
+        : shot === 'clear'
+          ? line(1.38, -0.43, 1, 6)
+          : line(2.3, 1.23, 1, 8),
+    );
+  });
+  return tracks;
 }
 export function demoData(mode = 'clear') {
   return Array.from({ length: DURATION * 15 }, (_, i) => {

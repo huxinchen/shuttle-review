@@ -115,7 +115,7 @@ export function makeDetector(w, h) {
   };
 }
 const dist = (a, b, ratio) => Math.hypot((a.x - b.x) * ratio, a.y - b.y);
-// Track seeds need four observations with coherent velocity. A single missed frame is allowed.
+// Track seeds need five observations with coherent velocity. A single missed frame is allowed.
 export function track(rows, ratio) {
   const proposals = [];
   for (let i = 0; i < rows.length - 3; i++)
@@ -168,7 +168,15 @@ export function track(rows, ratio) {
   return kept.sort((a, b) => a[0].t - b[0].t);
 }
 
-// Use a reversal only when two independently tracked segments meet in space and time.
+// Estimate a meeting time inside the missing interval. Use velocities local to the
+// two ends, in frame-height units, so a wide video does not bias direction changes.
+function velocity(a, b, ratio) {
+  const dt = b.t - a.t;
+  if (!(dt > 0 && dt < 0.23)) return null;
+  const x = ((b.x - a.x) * ratio) / dt,
+    y = (b.y - a.y) / dt;
+  return { x, y, speed: Math.hypot(x, y) };
+}
 export function reversals(tracks, ratio) {
   const hits = [];
   for (let i = 1; i < tracks.length; i++) {
@@ -178,61 +186,204 @@ export function reversals(tracks, ratio) {
       b = pre.at(-1),
       c = post[0],
       d = post[2];
-    if (!a || !d || c.t - b.t > 0.115 || c.t < b.t || dist(b, c, ratio) > 0.14) continue;
-    const inLen = dist(b, a, ratio),
-      outLen = dist(c, d, ratio);
-    if (Math.min(inLen, outLen) < 0.035) continue;
-    const dot =
-      ((b.x - a.x) * (d.x - c.x) * ratio ** 2 + (b.y - a.y) * (d.y - c.y)) / (inLen * outLen);
-    if (dot < 0.15) hits.push({ t: b.t, x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 });
+    if (!a || !d || pre.length < 4 || post.length < 4) continue;
+    const gap = c.t - b.t;
+    if (gap < 0 || gap > 0.14 || dist(b, c, ratio) > 0.215) continue;
+    const u = velocity(a, b, ratio),
+      v = velocity(c, d, ratio);
+    if (!u || !v || Math.min(u.speed, v.speed) < 0.36 || Math.max(u.speed, v.speed) < 0.62)
+      continue;
+    const dot = (u.x * v.x + u.y * v.y) / (u.speed * v.speed);
+    if (dot > 0.15) continue;
+    const dx = (c.x - b.x) * ratio - v.x * gap,
+      dy = c.y - b.y - v.y * gap;
+    const vx = u.x - v.x,
+      vy = u.y - v.y;
+    const dt = Math.max(0, Math.min(gap, (dx * vx + dy * vy) / (vx * vx + vy * vy)));
+    const error = Math.hypot(dx - dt * vx, dy - dt * vy);
+    // Two disconnected paths can have opposite velocities but never meet.
+    if (error > Math.min(0.055, 0.024 + gap * 0.24)) continue;
+    const x = (b.x + c.x + (dt * u.x + (dt - gap) * v.x) / ratio) / 2;
+    const y = (b.y + c.y + dt * u.y + (dt - gap) * v.y) / 2;
+    if (x < 0 || x > 1 || y < 0 || y > 1) continue;
+    hits.push({ x, y, t: b.t + dt, from: b.t, to: c.t, error, out: v, turn: true });
   }
   return hits;
 }
 
-// Sound is corroboration only. Do not label a short noise as confirmed contact.
+// Measure local contrast on both sides of the attack. Merge echoes, reject
+// sustained sound and do not let a later reflection replace a comparable onset.
 export function impulses(windows) {
   const out = [];
   windows.forEach((f, i) => {
-    const nearby = windows.slice(Math.max(0, i - 14), i + 15);
+    const nearby = windows.slice(Math.max(0, i - 15), i + 16);
     if (
-      nearby.length < 6 ||
+      i < 2 ||
+      i + 3 >= windows.length ||
+      nearby.length < 8 ||
       f.v < 0.002 ||
-      nearby.some((g) => Math.abs(f.t - g.t) < 0.055 && g.v > f.v)
+      nearby.some((g) => Math.abs(f.t - g.t) < 0.026 && g.v > f.v)
     )
       return;
     const sorted = nearby.map((g) => g.v).sort((a, b) => a - b);
-    const strength = f.v / (sorted[sorted.length >> 1] + 0.0004);
-    if (strength >= 3.4 && f.v >= (windows[i - 2]?.v || 0) * 1.75) out.push({ t: f.t, strength });
+    const floor = sorted[sorted.length >> 1] + 0.0004;
+    const strength = f.v / floor;
+    const before = Math.max(windows[i - 2].v, windows[i - 3]?.v || 0);
+    const tail = windows.slice(i + 3, i + 8);
+    if (strength < 3.4 || f.v < 1.8 * before || tail.every((g) => g.v > f.v * 0.62)) return;
+    const prev = out.at(-1);
+    if (prev && f.t - prev.t < 0.105) {
+      if (prev.strength >= strength * 0.45) return;
+      out.pop();
+    }
+    out.push({ t: f.t, strength });
   });
   return out;
 }
-export function locate(sw, review, tracks, sounds, aspect) {
-  if (!sw || sw.bookmark) return null;
-  const near = tracks.flatMap((line) =>
-    line.filter((p, j) => Math.abs(p.t - sw.at) < 0.33 && (j < 2 || j >= line.length - 2)),
+const closest = (a, t) =>
+  a.reduce((r, p) => (!r || Math.abs(p.t - t) < Math.abs(r.t - t) ? p : r), null);
+function wristAt(sw, review, t) {
+  const anchor = review.frames[sw.index];
+  const ok = review.frames.filter(
+    (f) => !f.issue && f.run === anchor.run && Math.abs(f.t - t) < 0.105,
   );
-  const noises = sounds.filter((n) => Math.abs(n.t - sw.at) < 0.23);
-  const turns = reversals(tracks, aspect);
+  const before = ok.filter((f) => f.t <= t).at(-1),
+    after = ok.find((f) => f.t >= t);
+  const f = closest(ok, t);
+  if (!f || Math.abs(f.t - t) > 0.072) return null;
+  const k = review.left ? 9 : 10;
+  let [x, y] = f.p[k];
+  if (before && after && after.t > before.t && after.t - before.t <= 0.115) {
+    const q = (t - before.t) / (after.t - before.t);
+    x = before.p[k][0] * (1 - q) + after.p[k][0] * q;
+    y = before.p[k][1] * (1 - q) + after.p[k][1] * q;
+  }
+  return { x, y, body: f.body, h: f.h };
+}
+function snap(t, stamps) {
+  if (!stamps?.length) return t;
+  const best = stamps.reduce((a, b) => (Math.abs(a - t) <= Math.abs(b - t) ? a : b));
+  return Math.abs(t - best) < 0.055 ? best : t;
+}
+function noiseAt(sounds, t, limit) {
+  let best = null,
+    value = 0;
+  for (const n of sounds) {
+    const dt = Math.abs(n.t - t);
+    if (dt > limit || n.strength < 3.4) continue;
+    const score = Math.min(1.4, Math.log(n.strength) / 3) - dt / limit;
+    if (!best || score > value) {
+      best = n;
+      value = score;
+    }
+  }
+  return best;
+}
+// Occlusion or a missed detection can split a straight pass into two tracks.
+// Do not turn either side of the seam into a fresh contact cue.
+function continuous(pre, post, aspect) {
+  if (!pre || !post || pre.length < 4 || post.length < 4) return false;
+  const b = pre.at(-1),
+    c = post[0],
+    dt = c.t - b.t;
+  if (dt <= 0 || dt > 0.16) return false;
+  const u = velocity(pre.at(-3), b, aspect),
+    v = velocity(c, post[2], aspect);
+  if (!u || !v || u.speed < 0.08 || v.speed < 0.08) return false;
+  const cosine = (u.x * v.x + u.y * v.y) / (u.speed * v.speed);
+  if (cosine < 0.66 || Math.max(u.speed, v.speed) > 2.4 * Math.min(u.speed, v.speed)) return false;
+  const predicted = { x: b.x + (dt * (u.x + v.x)) / (2 * aspect), y: b.y + (dt * (u.y + v.y)) / 2 };
+  return dist(predicted, c, aspect) < 0.025 + dt * 0.22;
+}
+export function locate(sw, review, tracks = [], sounds = [], aspect, stamps = []) {
+  if (!sw || sw.bookmark) return null;
+  const serve = sw.mode === 'serve',
+    f = review.frames[sw.index];
+  if (!f || f.issue) return null;
   const choices = [];
-  for (const p of near) {
-    const frames = review.frames.filter((g) => !g.issue && Math.abs(g.t - p.t) < 0.09);
-    if (!frames.length) continue;
-    const f = frames.sort((a, b) => Math.abs(a.t - p.t) - Math.abs(b.t - p.t))[0];
-    const [x, y] = f.p[review.left ? 9 : 10],
-      wrist = { x, y };
-    const distance = dist(p, wrist, aspect) / f.body;
-    if (distance < 0.24 || distance > 1.95 || p.y > y + 0.48 * f.body) continue;
-    const noise = noises.find((n) => Math.abs(n.t - p.t) < 0.09);
-    const turn = turns.find((q) => Math.abs(p.t - q.t) < 0.075 && dist(p, q, aspect) < 0.15);
-    if (!turn && !noise && Math.abs(p.t - sw.at) > 0.15) continue;
+  const turns = reversals(tracks, aspect);
+  const endpoints = [];
+  const through = [];
+  for (const [i, line] of tracks.entries()) {
+    if (line.length < 4) continue;
+    const p = line[0],
+      q = line.at(-1);
+    if (p.t > sw.at + 0.3 || q.t < sw.at - 0.3) continue;
+    const out = velocity(p, line[2], aspect),
+      incoming = velocity(line.at(-3), q, aspect);
+    const stitched = continuous(tracks[i - 1], line, aspect);
+    if (stitched) through.push(p);
+    if (out?.speed > 0.36 && !stitched) endpoints.push({ ...p, out });
+    if (incoming?.speed > 0.36 && !continuous(line, tracks[i + 1], aspect)) endpoints.push(q);
+  }
+  for (const p of [...turns, ...endpoints]) {
+    const dt = Math.abs(p.t - sw.at);
+    if (dt > (p.turn ? 0.29 : 0.19)) continue;
+    const wrist = wristAt(sw, review, p.t);
+    if (!wrist || (!serve && wrist.h < 0.06) || (serve && wrist.h > 0.2)) continue;
+    const reach = dist(p, wrist, aspect) / wrist.body;
+    const elevation = (wrist.y - p.y) / wrist.body;
+    if (reach < 0.27 || reach > 1.95 || elevation < (serve ? -1.25 : -0.43)) continue;
+    const n = noiseAt(sounds, p.t, p.turn ? 0.062 : 0.065);
+    if (!p.turn && !n && (dt > 0.11 || !p.out || reach < 0.45 || reach > 1.75)) continue;
+    if (!p.turn && turns.some((q) => Math.abs(q.t - p.t) < 0.12 && dist(q, p, aspect) < 0.16))
+      continue;
+    // A loud sound never pulls a visual turn away from its observed interval.
+    const at = p.turn ? p.t : (n?.t ?? p.t);
+    const quality =
+      (p.turn ? 4 : 0) +
+      (n ? 1.3 : 0) +
+      (p.out ? 0.5 : 0) -
+      dt * 5 -
+      Math.abs(reach - 1.1) -
+      (p.error || 0) * 10;
     choices.push({
-      t: noise?.t ?? turn?.t ?? p.t,
-      source: noise ? 'both' : turn ? 'turn' : 'flight',
-      quality:
-        Math.abs(distance - 1) + Math.abs(p.t - sw.at) * 4 - (noise ? 2 : 0) - (turn ? 2 : 0),
+      t: snap(at, stamps),
+      source: n ? 'both' : p.turn ? 'turn' : 'flight',
+      quality,
+      turn: !!p.turn,
+      out: p.out,
+      reach,
+      x: p.x,
+      y: p.y,
+      from: p.from,
+      to: p.to,
+      soundDelta: n ? Math.round((n.t - p.t) * 1000) : null,
+      level: p.turn && n && p.to - p.from <= 0.085 ? 'strong' : p.turn || n ? 'medium' : 'weak',
     });
   }
-  if (choices.length) return choices.sort((a, b) => a.quality - b.quality)[0];
-  const n = noises.sort((a, b) => b.strength - a.strength)[0];
-  return n && n.strength >= 5 ? { t: n.t, source: 'audio' } : null;
+  if (choices.length) return choices.sort((a, b) => b.quality - a.quality)[0];
+  if (
+    through.some((p) => {
+      const wrist = wristAt(sw, review, p.t);
+      return wrist && Math.abs(p.t - sw.at) < 0.14 && dist(p, wrist, aspect) < 2 * wrist.body;
+    })
+  )
+    return null;
+  // A lone transient needs visible motion on both sides of this swing.
+  const local = review.frames.filter(
+    (g) => g.run === f.run && !g.issue && Math.abs(g.t - sw.at) <= 0.21,
+  );
+  const motion = (g) => Math.hypot(g.dx - f.dx, g.h - f.h) > (serve ? 0.1 : 0.18);
+  if (!local.some((g) => g.t < f.t && motion(g)) || !local.some((g) => g.t > f.t && motion(g)))
+    return null;
+  const near = sounds.filter((n) => Math.abs(n.t - sw.at) < 0.115 && n.strength >= 6);
+  if (near.length !== 1 || !wristAt(sw, review, near[0].t)) return null;
+  return { t: snap(near[0].t, stamps), source: 'audio', level: 'weak' };
+}
+
+export function evidence(cue, en = false) {
+  if (!cue || cue.source === 'manual') return '';
+  const label =
+    {
+      weak: ['线索较弱', 'Weak cue'],
+      medium: ['可供复核', 'Review cue'],
+      strong: ['多项吻合', 'Converging cues'],
+    }[cue.level]?.[+en] || '';
+  const details = [label];
+  if (cue.turn) details.push(en ? 'Flight reversal' : '球路转折');
+  if (cue.soundDelta != null)
+    details.push((en ? 'Audio offset ' : '音画相差 ') + Math.abs(cue.soundDelta) + ' ms');
+  if (cue.source === 'audio') details.push(en ? 'No matching flight' : '无匹配球路');
+  return details.filter(Boolean).join(' · ');
 }

@@ -48,6 +48,13 @@ try {
     const seekValue = async () => Number(await page.locator('#seek').inputValue());
     await page.goto(entry, { waitUntil: 'load', timeout: 60000 });
     assert.equal(await page.locator('#swings button').count(), 3);
+    assert.deepEqual(await page.locator('#swings small').allTextContents(), [
+      '正手高远球',
+      '正手杀球',
+      '反手短发球',
+    ]);
+    assert.match(await read('#evidence'), /球路转折/);
+    assert.equal(await read('#shotName'), '正手高远球');
     assert.match(await read('#advice'), /试试先举起/);
     if (offlineMode) await page.screenshot({ path: '.work/desktop.png', fullPage: true });
     for (const width of [320, 390, 800, 905, 1280]) {
@@ -63,11 +70,41 @@ try {
     assert.equal(await page.locator('.stagebtn').count(), 5);
     const slider = await page.locator('#seek').boundingBox();
     await page.mouse.click(slider.x + slider.width * 0.85, slider.y + slider.height * 0.5);
-    assert.equal(await read('#swings [aria-pressed=true]'), '第 3 次');
+    assert.match(await read('#swings [aria-pressed=true]'), /第 3 次\s*反手短发球/);
     await click('#graph button:nth-of-type(3)');
     assert.ok((await seekValue()) > 7);
-    assert.match(await read('#advice'), /对照前挥/);
+    assert.match(await read('#advice'), /短发球/);
     await click('#left');
+    assert.equal(await read('#shotName'), '正手杀球');
+    await click('#locate');
+    const hitTime = await seekValue();
+    await click('#cuePrev');
+    assert.ok((await seekValue()) < hitTime);
+    await click('#cueNext');
+    await click('#confirm');
+    await page.selectOption('#shotFix', 'drop');
+    assert.match(await read('#shotLabel'), /已修正/);
+    assert.match(await read('#locate'), /手动确认/);
+    assert.deepEqual(await page.locator('#swings small').allTextContents(), [
+      '正手高远球',
+      '正手吊球',
+      '反手短发球',
+    ]);
+    await click('#language');
+    assert.match(await read('#shotName'), /Forehand drop/);
+    await click('#language');
+    await click('#export');
+    const [mixed] = await Promise.all([page.waitForEvent('download'), click('#txt')]);
+    const report = await readFile(await mixed.path(), 'utf8');
+    assert.match(report, /已修正 · 正手吊球/);
+    assert.match(report, /手动确认/);
+    await page.selectOption('#shotFix', '');
+    assert.equal(await read('#shotName'), '正手杀球');
+    await click('#confirm');
+    assert.match(await read('#locate'), /球路转折/);
+    await click('#history');
+    assert.match(await read('#storageNote'), /正手杀球/);
+    await click('#records .close');
     assert.ok((await seekValue()) > 4 && (await seekValue()) < 5);
     await page.locator('#advice .stagebtn').first().click();
     assert.ok((await seekValue()) < 4.5);
@@ -94,11 +131,15 @@ try {
     await click('#compare');
     assert.ok(await page.isVisible('#reference'));
     await page.waitForTimeout(100);
-    if (offlineMode) await page.screenshot({ path: '.work/pairing.png', fullPage: true });
+    if (offlineMode) {
+      await page.locator('#toast').waitFor({ state: 'hidden' });
+      await page.screenshot({ path: '.work/pairing.png', fullPage: true });
+    }
     await click('#team');
     assert.ok(await page.isVisible('#summary'));
     await click('#language');
-    assert.match(await read('#heading'), /Forehand clear/);
+    assert.match(await read('#shotName'), /Forehand clear/);
+    assert.match(await read('#summary'), /Forehand smash/);
     for (const width of [320, 390, 810, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       assert.ok(
@@ -134,6 +175,7 @@ try {
     await click('#help .close');
     await click('#compare');
     await click('#import');
+    assert.equal(await page.inputValue('#action'), 'auto');
     await page.setInputFiles('#file', {
       name: 'bad.mp4',
       mimeType: 'video/mp4',
@@ -217,10 +259,21 @@ try {
       await page.waitForSelector('#busy[hidden]', { state: 'attached', timeout: 120000 });
       console.log('Match', await read('#impact'), await read('#total'));
       assert.ok(await page.isVisible('#locate'));
+      assert.equal(await read('#shotName'), '正手高远球');
+      assert.match(await read('#evidence'), /球路转折/);
+      if (process.env.MATCH_AUDIO) assert.match(await read('#evidence'), /多项吻合.*音画相差/);
       await click('#locate');
       assert.ok(Math.abs((await seekValue()) - 7.15) < 0.11);
       await click('#confirm');
       assert.match(await read('#locate'), /手动确认/);
+      await page.selectOption('#shotFix', 'backhand');
+      assert.equal(await read('#shotName'), '反手高远球');
+      assert.match(await read('#locate'), /手动确认/);
+      await click('[data-mode=clear]');
+      await click('[data-mode=auto]');
+      assert.equal(await read('#shotName'), '反手高远球');
+      assert.match(await read('#locate'), /手动确认/);
+      await page.selectOption('#shotFix', '');
       await click('#confirm');
       assert.doesNotMatch(await read('#locate'), /手动确认/);
     }

@@ -1,13 +1,12 @@
-import { analyze, describe, clock, clamp, nearest } from './analysis.js';
-import { demoData, DURATION, WIDTH, HEIGHT } from './demo.js';
+import { analyze, describe, reviewShot, clock, clamp, nearest } from './analysis.js';
+import { demoData, demoFlights, DURATION, WIDTH, HEIGHT } from './demo.js';
 import { extract, waitFor, FPS } from './engine.js';
 import { paint, graph, report } from './render.js';
 import { icon } from './icons.js';
 import { region } from './selection.js';
 import { translate, reason } from './locale.js';
-import { modes, nameOf } from './coach.js';
+import { modes, nameOf, groupMode } from './coach.js';
 import { drawPanel } from './panel.js';
-import { locate } from './shuttle.js';
 import { reference, comparison, historyUI, imageReport } from './session.js';
 
 let en = false,
@@ -65,6 +64,7 @@ function renderFrame() {
   $('seek').value = t;
   $('seek').style.setProperty('--pos', ((t - start) / (end - start)) * 100 + '%');
   $('time').innerHTML = clock(t) + ' <span>/ ' + clock(end) + '</span>';
+  if (!$('cueSteps').hidden) $('cueTime').textContent = clock(t);
   const f = frames[nearest(frames, t)];
   const valid = f && !f.issue && Math.abs(f.t - t) <= 1.12 / state.fps;
   $('readout').textContent = valid
@@ -81,7 +81,7 @@ function renderFrame() {
     icon(manual ? 'close' : 'plus') +
     (manual ? L('移除标记', 'Remove') : L('标记当前帧', 'Mark frame'));
   $('stamp').textContent = demo
-    ? L('空挥示例 · 模拟数据', 'Demo · simulated')
+    ? L('动作示例 · 模拟数据', 'Demo · simulated')
     : valid
       ? L('姿态回放', 'Pose replay')
       : L('当前帧不可测', 'Not measurable');
@@ -221,11 +221,17 @@ function step(delta) {
 }
 function panel() {
   const selected = state.review.swings[state.selected];
-  const canCompare = !!selected && !selected.bookmark;
+  const canCompare = !!selected && !selected.bookmark && selected.mode !== 'overhead';
+  $('refTitle').textContent =
+    L('教学示意 · ', 'Illustration · ') + nameOf(selected?.mode || state.mode, en);
+  if (state.baseline && groupMode(state) !== state.baseline.mode) {
+    state.baseline = null;
+    comparison(state);
+  }
   $('compare').disabled = !canCompare;
   $('compare').title = canCompare
     ? L('按动作标记对齐教学示意', 'Align the illustration to this marker')
-    : L('请先选择一次可测的挥拍', 'Select a measurable swing first');
+    : L('请先确认这次挥拍的动作类型', 'Choose a shot type for this swing first');
   if (!canCompare && pressed('compare')) setComparison(false);
   drawPanel(state, selectSwing, (i) => {
     if (pressed('team')) {
@@ -257,14 +263,19 @@ function prepareLabels() {
   translate(en);
   $('profiles').replaceChildren();
   $('action').replaceChildren();
-  for (const mode of Object.keys(modes)) {
+  for (const mode of ['auto', ...Object.keys(modes)]) {
     const b = document.createElement('button');
     b.textContent = nameOf(mode, en);
     b.dataset.mode = mode;
     b.onclick = () => {
       if (state.mode === mode) return;
       if (state.demo) demo(mode);
-      else display({ ...state, mode, baseline: null, saved: false, marks: [] });
+      else {
+        const t = state.t;
+        const marks = state.review.swings.filter((s) => s.manual).map((s) => s.index);
+        display({ ...state, mode, baseline: null, savedTypes: new Set(), marks });
+        jump(t, true, true);
+      }
     };
     $('profiles').append(b);
     $('action').append(new Option(nameOf(mode, en), mode));
@@ -273,11 +284,18 @@ function prepareLabels() {
 function meta() {
   const { demo, hand, mirror, mode, start, end, name } = state;
   $('type').textContent = demo ? L('模拟示例', 'Demo') : L('本机分析', 'On device');
-  $('heading').textContent = nameOf(mode, en) + L('复盘', ' review');
+  $('heading').textContent =
+    mode === 'auto'
+      ? L('羽毛球动作复盘', 'Badminton review')
+      : nameOf(mode, en) + L('复盘', ' review');
   $('refTitle').textContent = L('教学示意 · ', 'Illustration · ') + nameOf(mode, en);
   $('info').replaceChildren();
   const parts = [
-    demo ? L('连续空挥', 'Shadow practice') : name,
+    demo
+      ? mode === 'auto'
+        ? L('混合练习', 'Mixed practice')
+        : L('连续空挥', 'Shadow practice')
+      : name,
     (hand === 'left' ? L('左手', 'Left') : L('右手', 'Right')) +
       L('持拍', '-handed') +
       (mirror ? L(' · 镜像', ' · Mirrored') : ''),
@@ -304,12 +322,32 @@ function meta() {
     );
   comparison(state);
 }
-function enrich(s) {
-  if (!s) return;
-  s.cue = state.flight
-    ? locate(s, state.review, state.tracks, state.sounds, state.w / state.h)
-    : null;
-  s.contact = s.cue;
+function editShot(key, value) {
+  const s = state.review.swings[state.selected];
+  if (!s || s.bookmark) return;
+  const edits = state.edits,
+    edit = { ...edits.get(s.index), [key]: value };
+  edits.set(s.index, edit);
+  const shot = reviewShot(
+    state.review,
+    s.index,
+    s.manual,
+    state.mode,
+    en,
+    { ...state, aspect: state.w / state.h },
+    edit,
+  );
+  state.review.swings[state.selected] = shot;
+  state.savedTypes?.delete(s.mode);
+  state.savedTypes?.delete(shot.mode);
+  const phase = state.phase;
+  selectSwing(state.selected, false);
+  if (key === 'contact') {
+    state.phase = phase;
+    panel();
+  }
+  comparison(state);
+  renderFrame();
 }
 function display(input) {
   pause();
@@ -318,6 +356,7 @@ function display(input) {
     fps: FPS,
     tracks: [],
     sounds: [],
+    edits: new Map(),
     ...input,
     en,
     review: analyze(raw, w, h, hand, mirror, {
@@ -326,6 +365,10 @@ function display(input) {
       crop: input.crop,
       fps: input.fps || FPS,
       tracks: input.tracks,
+      sounds: input.sounds,
+      stamps: input.stamps,
+      flight: input.flight,
+      edits: input.edits,
     }),
     selected: 0,
     phase: 0,
@@ -334,9 +377,10 @@ function display(input) {
   const r = state.review;
   for (const i of marks)
     if (r.frames[i] && !r.frames[i].issue && !r.swings.some((s) => Math.abs(i - s.index) < 2))
-      r.swings.push(describe(r.frames, i, true, mode, en));
+      r.swings.push(
+        reviewShot(r, i, true, mode, en, { ...state, aspect: w / h }, state.edits.get(i)),
+      );
   r.swings.sort((a, b) => a.at - b.at);
-  r.swings.forEach(enrich);
   v.hidden = demo;
   $('screen').classList.toggle('portrait', w < h);
   $('seek').min = start;
@@ -363,7 +407,15 @@ function toggleChoice(id, other) {
 function recalc(hand, mirror) {
   const t = state.t,
     marks = state.review.swings.filter((s) => s.manual).map((s) => s.index);
-  display({ ...state, hand, mirror, marks, saved: false, baseline: null });
+  display({
+    ...state,
+    hand,
+    mirror,
+    marks,
+    edits: new Map(),
+    savedTypes: new Set(),
+    baseline: null,
+  });
   jump(t, true, true);
 }
 function changeLanguage() {
@@ -379,7 +431,7 @@ function changeLanguage() {
   });
   state.review.hint = r.hint;
   for (const s of state.review.swings)
-    s.advice = describe(state.review.frames, s.index, s.manual, state.mode, en).advice;
+    if (!s.bookmark) s.advice = describe(state.review.frames, s.index, false, s.mode, en).advice;
   meta();
   panel();
   playUI();
@@ -400,6 +452,19 @@ function setComparison(on) {
 }
 function install() {
   ui('language', changeLanguage);
+  $('shotFix').onchange = () => {
+    pause();
+    const mode = $('shotFix').value;
+    if (mode && !Object.hasOwn(modes, mode)) return;
+    editShot('override', mode || null);
+    notify(
+      mode
+        ? L('已修正本拍，其他动作保持不变', 'Updated this swing only')
+        : L('已恢复自动识别', 'Automatic estimate restored'),
+    );
+  };
+  ui('cuePrev', () => step(-1));
+  ui('cueNext', () => step(1));
   ui('compare', () => {
     setComparison(!pressed('compare'));
     renderFrame();
@@ -434,14 +499,11 @@ function install() {
     const s = state.review.swings[state.selected];
     if (!s || s.bookmark) return;
     pause();
-    if (s.contact?.source === 'manual') s.contact = s.cue;
+    if (s.contact?.source === 'manual') editShot('contact', null);
     else if (Math.abs(state.t - s.at) > 0.7) {
       notify(L('请定位到本次标记前后 0.7 秒内', 'Seek within 0.7 s of the selected marker'));
       return;
-    } else s.contact = { t: state.t, source: 'manual' };
-    state.saved = false;
-    panel();
-    renderFrame();
+    } else editShot('contact', { t: state.t, source: 'manual' });
   });
   ui('export', () => {
     pause();
@@ -478,7 +540,7 @@ function install() {
     }
   });
 }
-function demo(mode = 'clear') {
+function demo(mode = 'auto') {
   pause();
   const old = v.src;
   v.removeAttribute('src');
@@ -486,7 +548,9 @@ function demo(mode = 'clear') {
   if (old.startsWith('blob:')) URL.revokeObjectURL(old);
   display({
     demo: true,
-    name: '连续空挥',
+    name: '模拟练习',
+    tracks: mode === 'auto' ? demoFlights() : [],
+    flight: mode === 'auto',
     raw: demoData(mode),
     mode,
     w: WIDTH,
@@ -508,8 +572,9 @@ function mark() {
   }
   const old = swings.findIndex((s) => s.index === i);
   if (old >= 0 && swings[old].manual) {
+    state.savedTypes?.delete(swings[old].mode);
     swings.splice(old, 1);
-    state.saved = false;
+    state.edits.delete(i);
     comparison(state);
     if (swings.length) selectSwing(Math.min(old, swings.length - 1), false);
     else {
@@ -524,9 +589,11 @@ function mark() {
     notify(L('这里已有标记。请移动到其他画面。', 'There is already a nearby marker.'));
     return;
   }
-  const added = describe(frames, i, true, state.mode, en);
-  state.saved = false;
-  enrich(added);
+  const added = reviewShot(state.review, i, true, state.mode, en, {
+    ...state,
+    aspect: state.w / state.h,
+  });
+  state.savedTypes?.delete(added.mode);
   swings.push(added);
   swings.sort((a, b) => a.at - b.at);
   selectSwing(swings.indexOf(added));
@@ -618,7 +685,7 @@ function openForm(settings = false) {
   clearPreview();
   fail();
   edit = settings;
-  $('action').value = state.mode;
+  $('action').value = settings ? state.mode : 'auto';
   $('options').hidden = edit;
   $('action').parentElement.hidden = edit;
   $('uploadTitle').textContent = edit

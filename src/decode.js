@@ -24,7 +24,7 @@ export async function audioEvidence(decoder, start, end, signal) {
       windows = [];
     let count = 0,
       total = 0,
-      prev = 0;
+      prev = [];
     for await (const { buffer, timestamp } of sink.buffers(
       start + decoder.offset,
       end + decoder.offset,
@@ -32,11 +32,19 @@ export async function audioEvidence(decoder, start, end, signal) {
       if (signal.aborted) return [];
       const rate = buffer.sampleRate,
         block = Math.round(rate * 0.008);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) {
-        const diff = data[i] - prev;
-        prev = data[i];
-        total += diff * diff;
+      // Preserve transients that are only in one ear, including opposite-phase stereo.
+      const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, k) =>
+        buffer.getChannelData(k),
+      );
+      for (let i = 0; i < buffer.length; i++) {
+        let energy = 0;
+        for (let k = 0; k < channels.length; k++) {
+          const data = channels[k];
+          const diff = data[i] - (prev[k] ?? data[i]);
+          prev[k] = data[i];
+          energy += diff * diff;
+        }
+        total += energy / channels.length;
         if (++count >= block) {
           const t = timestamp + i / rate - decoder.offset - 0.004;
           if (t >= start && t <= end) windows.push({ t, v: Math.sqrt(total / count) });
