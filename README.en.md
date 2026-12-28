@@ -1,8 +1,11 @@
 # Shuttle Review 2.1 · 羽迹
 
-Review badminton practice videos in your browser, compare your motion to an animated example and find one drill for your next set. Select **EN** in the top bar.
+[![Star on GitHub](docs/star.svg)](https://github.com/huxinchen/shuttle-review)　If this tool helped, you can star it at the top right of the repository. Downloads are always available.
 
-**[Open the app](https://huxinchen.github.io/shuttle-review/)** · [Offline ZIP](https://github.com/huxinchen/shuttle-review/releases/latest/download/ShuttleReview-offline.zip) · [Static site ZIP](https://github.com/huxinchen/shuttle-review/releases/latest/download/ShuttleReview-site.zip) · [中文](README.md)
+
+Review badminton practice videos in your browser, compare your motion to an animated example and find one drill for your next set. Use **EN** or **中文** in the top bar to switch languages.
+
+**[Open the app](https://huxinchen.github.io/shuttle-review/?lang=en)** · [Offline ZIP](https://github.com/huxinchen/shuttle-review/releases/latest/download/ShuttleReview-offline.zip) · [Static site ZIP](https://github.com/huxinchen/shuttle-review/releases/latest/download/ShuttleReview-site.zip) · [中文](README.md)
 
 ![Side-by-side review using the built-in simulated examples](docs/compare.png)
 

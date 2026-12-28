@@ -1,6 +1,6 @@
 {
   "name": "shuttle-review",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Local badminton video coach, shuttle tracking and practice comparison",
   "type": "module",

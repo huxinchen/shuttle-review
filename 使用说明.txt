@@ -1,4 +1,4 @@
-羽迹 · 羽毛球挥拍分析 2.1.0
+羽迹 · 羽毛球挥拍分析 2.1.1
 
 离线版解压后，在支持图形加速的新版桌面 Chrome 或 Edge 中打开“羽迹.html”。首次使用也能断网。
 在线版 https://huxinchen.github.io/shuttle-review/　·　页面顶部可以切换 English。
@@ -13,3 +13,10 @@
 
 系统使用姿态与球路规则估计正手高远球、杀球、吊球、反手高远球和反手短发球。相似动作、遮挡及出球不清时可能误判。练习建议由姿态模型、二维测量及规则产生，未经教练标定。无法判定真实球速、发力、发球是否合法或技术等级。
 源代码 https://github.com/huxinchen/shuttle-review　·　“使用指南”可下载许可文本。
+
+支持项目 · Support the project
+右上角的 Star 可打开 GitHub 仓库，下载与使用无需点赞。浏览器仅为此提示保存已显示标记。离线使用时可以直接关闭。
+The Star link opens GitHub. Downloads and use are free without starring. The browser remembers if the invitation has been shown. You can dismiss it while offline.
+
+Quick start
+Open the HTML file in a recent Chrome or Edge browser. Select EN at the top. Try a sample or import your practice video, check the estimated shot and contact timing, then export your review.

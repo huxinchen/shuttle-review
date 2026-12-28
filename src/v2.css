@@ -698,3 +698,13 @@
 #player.popped #reference {
   object-fit: contain;
 }
+@media(max-width:440px){
+ .tools .link svg{display:none}
+ .tools .locale{padding:4px 6px}
+ [lang='en'] .tools {gap:5px}
+}
+@media(max-width:365px){
+ [lang='en'] .brand {font-size:14px}
+ .tools .link {font-size:11px}
+ .tools a.repo-star {padding:5px}
+}

@@ -1,5 +1,8 @@
 # 羽迹 · Shuttle Review 2.1
 
+[![在 GitHub 上点 Star](docs/star.svg)](https://github.com/huxinchen/shuttle-review)　如果这个工具帮到了你，欢迎点击仓库右上角的 Star。下载和使用无需点赞。
+
+
 用手机拍一组羽毛球练习。默认逐拍识别动作，点击某一拍看识别依据。结合球路和声音找可能的触球帧，回看准备、引拍、前挥、随挥和还原。浏览器本机处理，无需注册、安装客户端或填写密钥。
 
 **[在线体验](https://huxinchen.github.io/shuttle-review/)**　·　[下载离线版](https://github.com/huxinchen/shuttle-review/releases/latest/download/ShuttleReview-offline.zip)　·　[发布记录](https://github.com/huxinchen/shuttle-review/releases/latest)　·　[手机界面](docs/mobile.png)　·　[English](README.en.md)

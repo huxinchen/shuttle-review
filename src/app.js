@@ -1,3 +1,4 @@
+import { inviteAfterExport } from './star.js';
 import { analyze, describe, reviewShot, clock, clamp, nearest } from './analysis.js';
 import { demoData, demoFlights, DURATION, WIDTH, HEIGHT } from './demo.js';
 import { extract, waitFor, FPS } from './engine.js';
@@ -9,7 +10,7 @@ import { modes, nameOf, groupMode } from './coach.js';
 import { drawPanel } from './panel.js';
 import { reference, comparison, historyUI, imageReport } from './session.js';
 
-let en = false,
+let en = new URLSearchParams(location.search).get('lang') === 'en',
   pendingFile;
 const L = (a, b) => (en ? b : a);
 const $ = (id) => document.getElementById(id);
@@ -516,6 +517,7 @@ function install() {
   ui('txt', () => {
     save('ShuttleReview-' + state.mode + (state.demo ? '-demo' : '') + '.txt', report(state));
     $('outputs').close();
+    inviteAfterExport();
   });
   ui('png', async () => {
     $('png').disabled = true;
@@ -530,6 +532,7 @@ function install() {
       if (blob)
         download('ShuttleReview-' + state.mode + (state.demo ? '-demo' : '') + '.png', blob);
       $('outputs').close();
+      if(blob)inviteAfterExport();
     } catch {
       $('outputNote').textContent = L(
         '图片导出失败，请暂停后重试',
@@ -851,6 +854,7 @@ async function start() {
     clearPreview();
     modal.close();
     $('player').scrollIntoView({ block: 'nearest' });
+    if (state.review.swings.length) inviteAfterExport();
   } catch (e) {
     fail(
       job.signal.aborted

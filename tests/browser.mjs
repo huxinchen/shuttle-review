@@ -96,6 +96,9 @@ try {
     await click('#export');
     const [mixed] = await Promise.all([page.waitForEvent('download'), click('#txt')]);
     const report = await readFile(await mixed.path(), 'utf8');
+    assert.match(await read('aside.star-box'),/去 GitHub 点 Star/);
+    await click('.star-skip, aside.star-box .star-direct');
+    assert.equal(await page.locator('.star-box').count(),0);
     assert.match(report, /已修正 · 正手吊球/);
     assert.match(report, /手动确认/);
     await page.selectOption('#shotFix', '');
@@ -164,6 +167,7 @@ try {
     await click('#records .close');
     await click('#export');
     const [picture] = await Promise.all([page.waitForEvent('download'), click('#png')]);
+    assert.equal(await page.locator('.star-box').count(),0);
     const png = await readFile(await picture.path());
     assert.equal(png.readUInt32BE(16), 1080);
     if (offlineMode) await picture.saveAs('.work/share-v2.png');
@@ -171,6 +175,14 @@ try {
     const [d] = await Promise.all([page.waitForEvent('download'), click('#txt')]);
     const exported = await readFile(await d.path(), 'utf8');
     assert.ok(exported.includes('模拟示例') && exported.includes('第 3 次'));
+    await page.evaluate(()=>localStorage.removeItem('hxc.shuttle-review.star.seen'));
+    await page.reload({waitUntil:'load',timeout:60000});
+    await click('#language');
+    await click('[data-star-download]');
+    assert.equal(await read('.star-direct'),'Download now');
+    assert.equal(await page.getAttribute('.star-skip','href'),await page.getAttribute('[data-star-download]','href'));
+    await page.keyboard.press('Escape');
+    await click('#language');
     await click('#guide');
     await click('#help .close');
     await click('#compare');
